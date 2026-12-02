@@ -384,10 +384,10 @@ module.exports = function registerAutomationRoutes(app, d) {
   app.get('/api/automations/email/off', async (req, res) => {
     const u = String(req.query.u || ''), t = String(req.query.t || '');
     const ok = d.lifecycle && d.lifecycle.checkUnsubToken && d.lifecycle.checkUnsubToken(u, t);
-    if (!ok) return res.status(400).type('html').send('<p style="font-family:sans-serif">This link isn’t valid any more. You can change automation emails in OrivenAI → Automations → Settings.</p>');
+    if (!ok) return res.status(400).type('html').send('<p style="font-family:sans-serif">This link isn’t valid any more. You can change automation emails in CHAMO → Automations → Settings.</p>');
     try { await engine.saveSettings(u, { notify_email: false }); }
-    catch (_) { return res.status(503).type('html').send('<p style="font-family:sans-serif">We couldn’t update your settings right now. Please try again, or change them in OrivenAI → Automations → Settings.</p>'); }
-    res.type('html').send('<p style="font-family:sans-serif">Automation emails are off. You’ll still see updates in OrivenAI. You can turn them back on in Automations → Settings.</p>');
+    catch (_) { return res.status(503).type('html').send('<p style="font-family:sans-serif">We couldn’t update your settings right now. Please try again, or change them in CHAMO → Automations → Settings.</p>'); }
+    res.type('html').send('<p style="font-family:sans-serif">Automation emails are off. You’ll still see updates in CHAMO. You can turn them back on in Automations → Settings.</p>');
   });
 
   return { engine, notifier, adapters };

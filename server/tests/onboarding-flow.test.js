@@ -444,7 +444,7 @@ const ANSWERS = {
   user('obChatP', { subscription_status: 'paid', access_expires_at: FUTURE, credits_balance: 1000, preferences: { assistant: 'momentum' } });
   user('obChatN', { subscription_status: 'paid', access_expires_at: FUTURE, credits_balance: 1000, preferences: { theme: 'dark' } });
   const cp = await chatSys('tok_obChatP');
-  check('6d.1 a chosen assistant: Oriven Chat answers as that assistant', cp.status === 200 && /^You are Momentum, the user's personal assistant inside OrivenAI\./.test(cp.system) && /YOUR IDENTITY: You are Momentum/.test(cp.system) && /Specialisation: Growth & Execution\. Tone: Practical, motivating and to the point\./.test(cp.system), { status: cp.status, head: cp.system.slice(0, 120) });
+  check('6d.1 a chosen assistant: CHAMO Chat answers as that assistant', cp.status === 200 && /^You are Momentum, the user's personal assistant inside CHAMO\./.test(cp.system) && /YOUR IDENTITY: You are Momentum/.test(cp.system) && /Specialisation: Growth & Execution\. Tone: Practical, motivating and to the point\./.test(cp.system), { status: cp.status, head: cp.system.slice(0, 120) });
   const cn = await chatSys('tok_obChatN', { assistant: 'nova', persona: 'nova' });
   check('6d.2 no chosen assistant (existing accounts): the default assistant (Vector) answers, and another can’t be injected from the request', cn.status === 200 && /YOUR IDENTITY: You are Vector/.test(cn.system) && !/Nova/.test(cn.system), { status: cn.status });
   check('6d.3 chat is still charged as before (onboarding changed nothing about it)', prof('obChatP').credits_balance < 1000 && prof('obChatN').credits_balance < 1000);

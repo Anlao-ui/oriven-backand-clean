@@ -70,7 +70,7 @@ const P = (id, created, extra) => Object.assign({ id, email: id + '@example.inva
   check('credits match services/pricing.js (periods) and the legacy allowances', ['starter', 'creator', 'professional'].every((k) => T.PLAN_INTRO[k].credits === CM.PLAN_ALLOWANCES[k] && T.PLAN_INTRO[k].credits === PRICING.LEGACY_ALLOWANCES[k]) && PRICING.PLAN_ORDER.every((id) => T.PLAN_INTRO[id].credits === PRICING.PLANS[id].credits) && !CM.PLAN_ALLOWANCES.free);
   check('prices come from services/pricing.js (€17, €29, €78, €143, €245)', PRICING.PLAN_ORDER.map((id) => T.PLAN_INTRO[id].price).join() === '€17,€29,€78,€143,€245' && ['starter', 'creator', 'professional'].every((k) => !T.PLAN_INTRO[k].price));
   const po = (k) => T.render('paid_onboarding', { plan: k }, CTX).html;
-  check('same features on every paid plan: Oriven Chat promised on all, and every paid plan has it', ['paid', 'starter', 'creator', 'professional'].every((k) => /Oriven Chat/.test(po(k)) && ENT[k].orivenChat));
+  check('same features on every paid plan: CHAMO Chat promised on all, and every paid plan has it', ['paid', 'starter', 'creator', 'professional'].every((k) => /CHAMO Chat/.test(po(k)) && ENT[k].orivenChat));
   check('Priority Support promised exactly where the entitlement exists', ['paid', 'starter', 'creator', 'professional'].every((k) => /Priority Support/.test(po(k)) === ENT[k].prioritySupport));
   check('Automations (formerly Autopilot) named, no leftover Autopilot copy, no AI or platform promises', ['starter', 'creator', 'professional'].every((k) => /Automations/.test(po(k)) && !/Autopilot/.test(po(k)) && !/AI[^<]*Automations|Automations[^<]*AI/.test(po(k))));
   const ue = T.render('upgrade_education', { action: 'research' }, CTX);

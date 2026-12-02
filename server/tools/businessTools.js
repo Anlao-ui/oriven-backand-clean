@@ -37,7 +37,7 @@ const MEMORY_TYPES = ['fact', 'winning_headline', 'winning_cta', 'winning_campai
 
 toolRouter.register({
   name: 'remember_business_fact',
-  description: 'Save a new piece of business knowledge Oriven just learned from the conversation (e.g. a new product, a preference, a rule) into the permanent Business Brain so it never has to be explained again. Always confirm before saving.',
+  description: 'Save a new piece of business knowledge CHAMO just learned from the conversation (e.g. a new product, a preference, a rule) into the permanent Business Brain so it never has to be explained again. Always confirm before saving.',
   params: '{ content: string, type?: "fact"|"preference"|"winning_headline"|"winning_cta"|"winning_campaign"|"winning_audience"|"winning_keyword"|"winning_platform"|"winning_offer"|"winning_landing_page" }',
   requiresConfirmation: true,
   resolve: (params) => {

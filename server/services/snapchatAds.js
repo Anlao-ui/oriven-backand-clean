@@ -215,7 +215,7 @@ async function request(token, method, path, body, opts) {
   const text = await r.text();
   let j = {};
   try { j = text ? JSON.parse(text) : {}; } catch (_) { j = { raw: text.slice(0, 200) }; }
-  if (r.status === 401) throw new SnapError('Snapchat no longer accepts OrivenAI’s access. Reconnect Snapchat Ads.', 401, { code: 'RECONNECT_REQUIRED' });
+  if (r.status === 401) throw new SnapError('Snapchat no longer accepts CHAMO’s access. Reconnect Snapchat Ads.', 401, { code: 'RECONNECT_REQUIRED' });
   if (r.status === 403) throw new SnapError('Your Snapchat user doesn’t have permission for this ad account or action.' + (j.display_message ? ' ' + j.display_message : ''), 403, { code: 'PERMISSION' });
   if (r.status === 429) throw new SnapError('Snapchat is limiting requests right now. Try again in a minute.', 429, { code: 'RATE_LIMITED' });
   if (r.status === 404) throw new SnapError(j.display_message || 'Snapchat could not find this item.', 404, { code: 'NOT_FOUND' });

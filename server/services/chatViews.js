@@ -29,7 +29,7 @@ const VIEWS = {
   'auto-rules':     { name: 'My Automations (rules)', hint: 'rules that notify, ask first or act within limits. Help them design a safe, useful rule.' },
   'auto-activity':  { name: 'Automation History', hint: 'the record of what their automations did. Help them read it.' },
   simulator:        { name: 'Ad Simulator', hint: 'where they try hypothetical budgets, platforms and assumptions before spending. The numbers there are their own assumptions and simulations, never real results or forecasts. Help them choose realistic assumptions, read a simulated range and compare scenarios.' },
-  adsettings:       { name: 'Advertising Settings', hint: 'where they manage tracking per platform and ad account: pixels and tags, conversion actions, Conversions API tests and diagnostics. Help them understand what each setting does and what to do on the platform where OrivenAI can’t do it.' },
+  adsettings:       { name: 'Advertising Settings', hint: 'where they manage tracking per platform and ad account: pixels and tags, conversion actions, Conversions API tests and diagnostics. Help them understand what each setting does and what to do on the platform where CHAMO can’t do it.' },
   platforms:        { name: 'Ad Platforms', hint: 'where they connect Google, Meta, TikTok, Pinterest and Snapchat ad accounts (they sign in with the platform themselves). Help them connect the right account.' },
 };
 
@@ -39,7 +39,7 @@ const isView = (v) => typeof v === 'string' && v.length <= 32 && Object.prototyp
 function viewSection(view) {
   if (!isView(view)) return '';
   const v = VIEWS[view];
-  return `\n\nCURRENT PAGE: the user has "${v.name}" open in OrivenAI — ${v.hint} Shape your answer (and any suggestions) around this page when it fits the question. You know which page is open, not what is on their screen: use only the details given elsewhere in this prompt or returned by your tools, and never claim to see the page or data you haven't been given.`;
+  return `\n\nCURRENT PAGE: the user has "${v.name}" open in CHAMO — ${v.hint} Shape your answer (and any suggestions) around this page when it fits the question. You know which page is open, not what is on their screen: use only the details given elsewhere in this prompt or returned by your tools, and never claim to see the page or data you haven't been given.`;
 }
 
 module.exports = { VIEWS, isView, viewSection };

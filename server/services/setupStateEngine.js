@@ -91,7 +91,7 @@ function unverifiedSteps(platform) {
     key: c.key,
     label: c.label,
     reasonCode: 'not_checked',
-    reason: 'ORIVEN does not yet check this — the platform enforces it at publish time today.',
+    reason: 'CHAMO does not yet check this — the platform enforces it at publish time today.',
     officialFlow: c.officialFlow,
   });
   return {
@@ -144,7 +144,7 @@ function checkMetaSetup(row) {
       result.state = STATE.ACCOUNT_CREATION_REQUIRED;
       result.actionRequired = 'account';
       result.officialFlow = { label: 'Continue to Meta', urlTemplate: 'https://business.facebook.com/settings/ad-accounts' };
-      result.steps.account = step(STEP_STATUS.ACTION_REQUIRED, { reasonCode: 'meta_no_account', reason: 'No ad account found. Meta ad account creation requires Business Verification and is not something ORIVEN performs today.' });
+      result.steps.account = step(STEP_STATUS.ACTION_REQUIRED, { reasonCode: 'meta_no_account', reason: 'No ad account found. Meta ad account creation requires Business Verification and is not something CHAMO performs today.' });
     } else {
       result.state = STATE.ACCOUNT_SELECTION_REQUIRED;
       result.actionRequired = 'account';
@@ -203,7 +203,7 @@ function checkGoogleSetup(row) {
       result.steps.account = step(STEP_STATUS.ACTION_REQUIRED, {
         reasonCode: accounts.length ? 'google_manager_only' : 'google_no_account',
         reason: accounts.length
-          ? 'Only manager (MCC) accounts found — an actual advertiser account is required. Creating one via API depends on manager-account spend/policy eligibility ORIVEN has not checked; use Google Ads to create or link one.'
+          ? 'Only manager (MCC) accounts found — an actual advertiser account is required. Creating one via API depends on manager-account spend/policy eligibility CHAMO has not checked; use Google Ads to create or link one.'
           : 'No Google Ads account found.',
       });
     } else {
@@ -246,7 +246,7 @@ function checkTikTokSetup(row) {
     // actually used by _getTikTokAccess today (server.js:8039-8065) —
     // reported honestly as a full reconnect requirement, not silently
     // assumed to auto-refresh like Google/Pinterest.
-    result.steps.authentication = step(STEP_STATUS.ACTION_REQUIRED, { reasonCode: 'tiktok_reconnect', reason: 'Token expired. A refresh_token is stored but ORIVEN does not yet use it automatically — reconnect required.' });
+    result.steps.authentication = step(STEP_STATUS.ACTION_REQUIRED, { reasonCode: 'tiktok_reconnect', reason: 'Token expired. A refresh_token is stored but CHAMO does not yet use it automatically — reconnect required.' });
     return result;
   }
   result.steps.authentication = step(STEP_STATUS.COMPLETE);
@@ -258,7 +258,7 @@ function checkTikTokSetup(row) {
       result.state = STATE.ACCOUNT_CREATION_REQUIRED;
       result.actionRequired = 'account';
       result.officialFlow = { label: 'Continue to TikTok', urlTemplate: 'https://business.tiktok.com/' };
-      result.steps.account = step(STEP_STATUS.ACTION_REQUIRED, { reasonCode: 'tiktok_no_account', reason: 'No advertiser account found. Creation requires a TikTok Business Center ORIVEN cannot create on your behalf today.' });
+      result.steps.account = step(STEP_STATUS.ACTION_REQUIRED, { reasonCode: 'tiktok_no_account', reason: 'No advertiser account found. Creation requires a TikTok Business Center CHAMO cannot create on your behalf today.' });
     } else {
       result.state = STATE.ACCOUNT_SELECTION_REQUIRED;
       result.actionRequired = 'account';

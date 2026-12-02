@@ -34,7 +34,7 @@ const crypto = require('crypto');
 const CAMPAIGNS = {
   'access-plans-2026-11': {
     id: 'access-plans-2026-11',
-    name: 'Ready to do more with OrivenAI? (no plan → plans)',
+    name: 'Ready to do more with CHAMO? (no plan → plans)',
     template: 'campaign_access_plans',
     audiencePlan: 'free',
     // Replaces starter-upgrade-2026-10 (never sent; the Starter plan is retired).

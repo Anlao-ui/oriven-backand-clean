@@ -91,15 +91,15 @@ const STRIPE_PRICE_IDS = priceIdsForMode(STRIPE_MODE);
 // credits must divide evenly by instalments (each instalment is equal).
 const PLANS = {
   flex:       { id: 'flex',       name: 'Flex',        priceInclVat: 17,  days: 14,  months: 0,  credits: 1050,  instalments: 1,
-    description: 'Get full access to OrivenAI for 14 days. Explore AI-powered research, content creation, advertising and marketing automation.' },
+    description: 'Get full access to CHAMO for 14 days. Explore AI-powered research, content creation, advertising and marketing automation.' },
   monthly:    { id: 'monthly',    name: 'Monthly',     priceInclVat: 29,  days: 0,   months: 1,  credits: 1750,  instalments: 1,
-    description: 'Get full access to OrivenAI for one month. Plan, research, create and manage your marketing from one workspace.' },
+    description: 'Get full access to CHAMO for one month. Plan, research, create and manage your marketing from one workspace.' },
   quarterly:  { id: 'quarterly',  name: 'Quarterly',   priceInclVat: 78,  days: 0,   months: 3,  credits: 4800,  instalments: 3,
-    description: 'Get full access to OrivenAI for three months. Build and improve your marketing strategy with AI-powered research, content creation and campaign tools.' },
+    description: 'Get full access to CHAMO for three months. Build and improve your marketing strategy with AI-powered research, content creation and campaign tools.' },
   semiannual: { id: 'semiannual', name: 'Semi-Annual', priceInclVat: 143, days: 0,   months: 6,  credits: 8850,  instalments: 6,
-    description: 'Get full access to OrivenAI for six months. Manage and improve your marketing with AI-powered tools for research, content creation, campaigns and automation.' },
+    description: 'Get full access to CHAMO for six months. Manage and improve your marketing with AI-powered tools for research, content creation, campaigns and automation.' },
   annual:     { id: 'annual',     name: 'Annual',      priceInclVat: 245, days: 0,   months: 12, credits: 15000, instalments: 12,
-    description: 'Get full access to OrivenAI for twelve months. Get a complete year of AI-powered marketing tools to research, plan, create and manage your campaigns.' },
+    description: 'Get full access to CHAMO for twelve months. Get a complete year of AI-powered marketing tools to research, plan, create and manage your campaigns.' },
 };
 Object.keys(PLANS).forEach((id) => { PLANS[id].stripePriceId = STRIPE_PRICE_IDS[id]; });
 

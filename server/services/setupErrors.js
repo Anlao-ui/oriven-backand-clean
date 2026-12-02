@@ -40,7 +40,7 @@ const MESSAGE = Object.freeze({
   [CODE.AUTH_REQUIRED]: 'Connect your account to continue.',
   [CODE.TOKEN_EXPIRED]: 'Your connection expired — reconnect to continue.',
   [CODE.TOKEN_REFRESH_FAILED]: 'We could not refresh your connection — reconnect to continue.',
-  [CODE.PERMISSION_REQUIRED]: 'ORIVEN is missing a permission it needs — reconnect and grant full access.',
+  [CODE.PERMISSION_REQUIRED]: 'CHAMO is missing a permission it needs — reconnect and grant full access.',
   [CODE.ACCOUNT_REQUIRED]: 'Select an ad account to continue.',
   [CODE.ACCOUNT_CREATION_REQUIRED]: 'An ad account is required before this can continue.',
   [CODE.ASSET_REQUIRED]: 'A required asset (e.g. Page, Identity) is missing.',

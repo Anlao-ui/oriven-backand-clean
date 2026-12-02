@@ -46,7 +46,7 @@ function _dailyCap() { const n = parseInt(process.env.ONBOARDING_AI_DAILY_CALLS,
 function _dailyState() { const d = new Date().toISOString().slice(0, 10); if (_daily.day !== d) _daily = { day: d, calls: 0 }; return _daily; }
 function _aiBudgetLeft() { return _dailyState().calls < _dailyCap(); }
 function _countAiCall() { _dailyState().calls += 1; }
-const BUSY = () => new FlowError(503, 'BUSY', 'OrivenAI is very busy right now. Your answers are saved — please try again in a little while.');
+const BUSY = () => new FlowError(503, 'BUSY', 'CHAMO is very busy right now. Your answers are saved — please try again in a little while.');
 
 // The screens of js/onboardingFlow.js (one question per screen). The first
 // screen of each topic keeps the topic's name, so older saved steps resume.
@@ -409,12 +409,12 @@ function _answersKey(answers) { return require('crypto').createHash('sha256').up
 
 function previewPrompt(analysis) {
   const maxCh = analysis.budget_and_capacity.max_active_channels.value;
-  const system = `You are OrivenAI's planning assistant. Write a short FIRST VERSION of a paid-advertising plan for the business in the INPUT, so the owner can see what their full plan will be built on. Address the owner as "you".
+  const system = `You are CHAMO's planning assistant. Write a short FIRST VERSION of a paid-advertising plan for the business in the INPUT, so the owner can see what their full plan will be built on. Address the owner as "you".
 
 Rules:
 - Use only the INPUT. Each value is labelled with its source: "user" (the owner's answer), "user_confirmed_website", "website" (read from their site, not confirmed: say "your website says…"), "derived" (planning rules from their budget and time).
 - Never invent facts: no competitors, market sizes, statistics, prices, customer numbers or results that are not in the INPUT. No research has been done yet: do not claim any.
-- Where you make an assumption, list it under "assumptions". Where the INPUT lacks something a good plan needs (for example competitors or proof points), list it under "missing" — things OrivenAI's research or the owner can add later.
+- Where you make an assumption, list it under "assumptions". Where the INPUT lacks something a good plan needs (for example competitors or proof points), list it under "missing" — things CHAMO's research or the owner can add later.
 - Respect budget_and_capacity: at most ${maxCh} ad platforms, chosen from Meta, Google, TikTok, Pinterest, Snapchat; a budget note that fits the stated monthly budget (with "No fixed budget yet": no euro amounts beyond an optional small test the owner decides on). Snapchat only for website visits or awareness, never to drive sales or leads directly.
 - Be specific to this business: name its offer, audience, area and goal. No generic filler. Plain text, no markdown.
 
@@ -475,7 +475,7 @@ async function planPreview(userId, opts) {
     if (view.preview) return view; // the last one stays; no more AI calls for this account
     throw new FlowError(429, 'PREVIEW_LIMIT', 'You’ve used the free previews. Your full plan is written after you choose a plan.');
   }
-  if (!_aiBudgetLeft()) throw new FlowError(503, 'BUSY', 'OrivenAI is busy right now. Please try again in a few minutes.');
+  if (!_aiBudgetLeft()) throw new FlowError(503, 'BUSY', 'CHAMO is busy right now. Please try again in a few minutes.');
   const an = Object.assign({}, row.analysis || {});
   an.preview_count = (an.preview_count || 0) + 1; // counted before the call: a failed call uses one too
   const claim = await _db.from(TABLE).update({ analysis: an, updated_at: new Date().toISOString() }).eq('user_id', userId).eq('plan_status', 'none');
@@ -616,10 +616,10 @@ function _roadmapShape(phases) {
   return phases.map((ph) => `{"phase":"${ph}","focus":"","tasks":[{"title":"","why":"","what":"","action":""}]}`).join(',');
 }
 function _taskRules(h, phases) {
-  return `Roadmap: exactly ${phases.length} phases with these names, in order. Every task is work the owner does INSIDE OrivenAI — the paid-advertising workspace — and must name exactly one "action" from this list (copy the id):
+  return `Roadmap: exactly ${phases.length} phases with these names, in order. Every task is work the owner does INSIDE CHAMO — the paid-advertising workspace — and must name exactly one "action" from this list (copy the id):
 ${planCatalog.promptList()}
-Never write a task the owner would do outside OrivenAI: no SEO, blog articles, customer interviews, cold calls, flyers, agencies, events or other tools. If something outside matters, leave it out.
-Each task: "title" (starts with a verb, specific to this business, under 90 characters), "why" (why it matters for this business's goal, under 160 characters), "what" (exactly what to do and finish in OrivenAI, under 200 characters), "action" (an id from the list).
+Never write a task the owner would do outside CHAMO: no SEO, blog articles, customer interviews, cold calls, flyers, agencies, events or other tools. If something outside matters, leave it out.
+Each task: "title" (starts with a verb, specific to this business, under 90 characters), "why" (why it matters for this business's goal, under 160 characters), "what" (exactly what to do and finish in CHAMO, under 200 characters), "action" (an id from the list).
 Order the tasks so the work builds up: set-up and research first, then audiences and strategy, creatives, building campaigns, launching, analysing results, optimising and new tests. Later phases continue from earlier ones (optimise and test what was launched) instead of starting over. Aim for ${h.target} meaningful tasks per phase, at most ${h.perPhase}; give fewer when fewer are genuinely useful. Never repeat a task in other words.`;
 }
 
@@ -627,17 +627,17 @@ function planPrompt(analysis, assistantId, maxChannels, horizon, phases) {
   const p = ASSISTANTS[assistantId] || ASSISTANTS.vector;
   const h = horizon || HORIZONS.monthly;
   const ph = phases || h.phases;
-  const system = `You are ${p.name}, OrivenAI's ${p.role} assistant. Tone: ${p.tone} You ${p.voice}.
-Write a personalized paid-advertising strategy and action plan covering the next ${h.label} for the business described in the INPUT: that is how long the owner has OrivenAI. OrivenAI is where they research, build audiences, create ads, launch and analyse campaigns on Meta, Google, TikTok, Pinterest and Snapchat. Write in ${p.name}'s tone, addressing the owner as "you".
+  const system = `You are ${p.name}, CHAMO's ${p.role} assistant. Tone: ${p.tone} You ${p.voice}.
+Write a personalized paid-advertising strategy and action plan covering the next ${h.label} for the business described in the INPUT: that is how long the owner has CHAMO. CHAMO is where they research, build audiences, create ads, launch and analyse campaigns on Meta, Google, TikTok, Pinterest and Snapchat. Write in ${p.name}'s tone, addressing the owner as "you".
 
 Rules:
 - Use only the INPUT. Each value is labelled with its source: "user" (the owner's answer), "user_confirmed_website" (from their website, confirmed by the owner), "website" (read from their website, not confirmed: mention it only as "your website says…"), "derived" (planning rules from their budget and time).
 - Never invent facts: no customer numbers, revenue, reviews, awards, competitors, prices or results that are not in the INPUT. Expected outcomes are targets to aim for, not promises; never guarantee results.
 - Respect every constraint in budget_and_capacity. Recommend at most max_active_channels ad platforms. Budget figures must fit the stated monthly budget; with "No fixed budget yet", give no euro amounts for ads beyond an optional small test the owner decides on.
-- Where the INPUT lacks something the plan needs, plan the OrivenAI research that finds it out. Never fill a gap with an assumption presented as fact.
+- Where the INPUT lacks something the plan needs, plan the CHAMO research that finds it out. Never fill a gap with an assumption presented as fact.
 - Be specific to this business: name its offer, audience, area and goal. No generic filler.
 - Plain text inside JSON strings; no markdown.
-- If the INPUT has "owner_request", this is a NEW version of their plan the owner asked for: follow their request wherever it fits these rules (it never overrides them), and say in the summary what changed. "previous_plan" is what they had; keep what still fits, change what they asked. "oriven_context" (source "app") is what they saved in OrivenAI since: research reports, audiences, competitors and campaigns — build on it and don't plan research or audiences they already have.
+- If the INPUT has "owner_request", this is a NEW version of their plan the owner asked for: follow their request wherever it fits these rules (it never overrides them), and say in the summary what changed. "previous_plan" is what they had; keep what still fits, change what they asked. "oriven_context" (source "app") is what they saved in CHAMO since: research reports, audiences, competitors and campaigns — build on it and don't plan research or audiences they already have.
 
 Reply with JSON only, exactly this shape:
 {"summary":"2-3 sentences",
@@ -652,7 +652,7 @@ Reply with JSON only, exactly this shape:
 "roadmap":[${_roadmapShape(ph)}]}
 ${_taskRules(h, ph)}
 "channels" are the ad platforms to use; "content" pillars are the creative angles for the ads.
-Choose channels for this business, never all by default. Snapchat fits audiences that are mostly under 35 and products that show well in a full-screen vertical photo or short video; OrivenAI runs Snapchat campaigns for website visits or awareness only (sales and lead campaigns there need a Snap Pixel), so do not pick Snapchat to drive sales or leads directly.
+Choose channels for this business, never all by default. Snapchat fits audiences that are mostly under 35 and products that show well in a full-screen vertical photo or short video; CHAMO runs Snapchat campaigns for website visits or awareness only (sales and lead campaigns there need a Snap Pixel), so do not pick Snapchat to drive sales or leads directly.
 Limits: up to 3 segments, 3 proof points, 4 objectives, ${maxChannels || 3} channels, 4 pillars with up to 3 ideas each, 3 campaigns, 5 priorities.`;
   const user = 'INPUT (JSON):\n' + JSON.stringify(analysis);
   return { system, user };
@@ -663,7 +663,7 @@ Limits: up to 3 segments, 3 proof points, 4 objectives, ${maxChannels || 3} chan
 function roadmapPrompt(analysis, assistantId, horizon, phases, strategy, earlier) {
   const p = ASSISTANTS[assistantId] || ASSISTANTS.vector;
   const h = horizon || HORIZONS.monthly;
-  const system = `You are ${p.name}, OrivenAI's ${p.role} assistant. Tone: ${p.tone} You ${p.voice}.
+  const system = `You are ${p.name}, CHAMO's ${p.role} assistant. Tone: ${p.tone} You ${p.voice}.
 You are continuing the ${h.label} paid-advertising action plan for the business in the INPUT. The strategy is in STRATEGY; the tasks of the earlier phases are in EARLIER (continue from them: analyse, optimise and test what was launched; never repeat them). Same rules as before: use only the INPUT, never invent facts, respect budget_and_capacity, specific to this business, plain text inside JSON strings.
 Reply with JSON only, exactly this shape:
 {"roadmap":[${_roadmapShape(phases)}]}
@@ -1231,7 +1231,7 @@ async function recoveryState(userId, ctx) {
 async function recover(userId, ctx, body) {
   const st = await recoveryState(userId, ctx);
   if (!st.available) {
-    if (st.reason === 'no_access') throw new FlowError(402, 'ACCESS_REQUIRED', 'Creating your marketing plan needs an active OrivenAI plan.');
+    if (st.reason === 'no_access') throw new FlowError(402, 'ACCESS_REQUIRED', 'Creating your marketing plan needs an active CHAMO plan.');
     if (st.reason === 'plan_exists') throw new FlowError(409, 'PLAN_EXISTS', 'You already have a marketing plan.');
     if (st.reason === 'generating') throw new FlowError(409, 'PLAN_GENERATING', 'Your marketing plan is already being written.');
     if (st.reason === 'failed') throw new FlowError(409, 'PLAN_FAILED', 'Your marketing plan couldn’t be prepared. Use “Try again” on the Marketing Plan page.');

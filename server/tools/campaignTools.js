@@ -176,7 +176,7 @@ toolRouter.register({
     const campaign = await _resolveCampaign(params, ctx);
     if (campaign.needsClarification) return campaign;
     if (campaign.platform === 'tiktok') {
-      return { unsupported: `TikTok doesn't support renaming campaigns yet — that's a gap in TikTok's Ads API integration, not something Oriven can work around right now.` };
+      return { unsupported: `TikTok doesn't support renaming campaigns yet — that's a gap in TikTok's Ads API integration, not something CHAMO can work around right now.` };
     }
     if (!params.newName || !String(params.newName).trim()) return { needsClarification: 'What would you like to rename it to?' };
     return { ...campaign, newName: String(params.newName).trim() };
@@ -196,7 +196,7 @@ toolRouter.register({
     const campaign = await _resolveCampaign(params, ctx);
     if (campaign.needsClarification) return campaign;
     if (campaign.platform === 'tiktok') {
-      return { unsupported: `TikTok doesn't support changing campaign budgets through Oriven yet — that's a gap in TikTok's Ads API integration. You'll need to adjust it in TikTok Ads Manager directly.` };
+      return { unsupported: `TikTok doesn't support changing campaign budgets through CHAMO yet — that's a gap in TikTok's Ads API integration. You'll need to adjust it in TikTok Ads Manager directly.` };
     }
     const newBudget = Number(params.newBudget);
     if (!params.newBudget || Number.isNaN(newBudget) || newBudget <= 0) return { needsClarification: 'What would you like the new daily budget to be?' };

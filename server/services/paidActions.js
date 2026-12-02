@@ -66,7 +66,7 @@ const MESSAGES = {
   research: 'Your research is still running. Wait for it to finish before starting another.',
   image: 'Several images are still being generated. Wait for them to finish before starting more.',
   video: 'A video is still being submitted. Wait for it to finish before starting another.',
-  chat: 'OrivenAI is still answering your previous message.',
+  chat: 'CHAMO is still answering your previous message.',
   automation: 'Your automation is still being created. Wait a moment before creating another.',
 };
 
