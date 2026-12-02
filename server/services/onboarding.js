@@ -39,9 +39,15 @@ const CLIENT_EVENTS = new Set([
   // (session creation + verified Stripe state); browser copies are dropped.
   'paywall_shown', 'plan_selected', 'checkout_canceled',
   'draft_restored', 'next_step_clicked',
+  // Website and app funnel (marketing site clicks before sign-in; the app's
+  // own steps after). Server-side steps (signup_completed/failed, onboarding
+  // and plan steps, agent selection, checkout, payment) are recorded by the
+  // server only.
+  'hero_get_started_click', 'demo_click', 'pricing_click', 'feature_interaction', 'agent_section_interaction',
+  'signup_started', 'dashboard_opened',
 ]);
 // Events that may be sent before sign-in.
-const ANONYMOUS_EVENTS = new Set(['visited_site']);
+const ANONYMOUS_EVENTS = new Set(['visited_site', 'hero_get_started_click', 'demo_click', 'pricing_click', 'feature_interaction', 'agent_section_interaction', 'signup_started']);
 const PROP_KEYS = new Set(['goal', 'action', 'plan', 'source', 'reason', 'kind', 'required', 'balance', 'target', 'channel', 'from']);
 
 let _db = null;
@@ -213,6 +219,7 @@ async function recordFirstValue(userId, kind) {
     }
     if (Array.isArray(data) && data.length) {
       await recordEvent({ name: 'first_' + kind + '_success', userId });
+      await recordEvent({ name: kind === 'create' ? 'first_creative_created' : 'first_analysis_completed', userId }); // funnel names
       return true;
     }
     return false;

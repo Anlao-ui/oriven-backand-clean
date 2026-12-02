@@ -48,7 +48,8 @@ function validateSignup(body) {
   const email = normalizeEmail(b.email), phone = str(b.phone);
   const password = typeof b.password === 'string' ? b.password : '';
   const bad = (field, error, code) => ({ error, field, code: code || 'FIELD_INVALID' });
-  if (!firstName) return bad('firstName', 'Enter your first name.', 'FIELD_REQUIRED');
+  // Names are optional at sign-up (email + password is enough); the
+  // onboarding asks for a first name later. Length limits still apply.
   if (firstName.length > 80) return bad('firstName', 'Your first name can be at most 80 characters.');
   if (lastName.length > 80) return bad('lastName', 'Your last name can be at most 80 characters.');
   if (!email) return bad('email', 'Enter your email address.', 'FIELD_REQUIRED');
@@ -80,7 +81,7 @@ function signupAuthError(err) {
 async function createProfile({ userId, firstName, lastName, email, tokenHash }) {
   const base = {
     id: userId,
-    first_name: firstName,
+    first_name: firstName || null,
     last_name: lastName || null,
     email,
     subscription_status: 'free',

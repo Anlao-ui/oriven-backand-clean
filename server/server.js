@@ -472,7 +472,7 @@ function _billingConversionEvents(type, r) {
     if (!r || !r.userId) return;
     const rec = (name, props) => onboarding.recordEvent({ name, userId: r.userId, props });
     if (r.purchaseId) { // access purchases
-      if (r.fulfilled) rec('checkout_completed', { plan: r.plan });
+      if (r.fulfilled) { rec('checkout_completed', { plan: r.plan }); rec('payment_completed', { plan: r.plan }); rec('subscription_activated', { plan: r.plan }); }
       if (r.failed) rec('payment_failed', { plan: r.plan });
       if (r.revoked) rec('purchase_revoked', { plan: r.plan });
       return;
@@ -958,7 +958,7 @@ function _verificationEmailHtml(firstName, verifyUrl) {
       <div style="font-size:13px;color:rgba(255,255,255,.5);margin-top:4px">The connected AI marketing workspace</div>
     </div>
     <div style="padding:36px 40px">
-      <p style="margin:0 0 8px;font-size:20px;font-weight:600;color:#111">Hi ${firstName},</p>
+      <p style="margin:0 0 8px;font-size:20px;font-weight:600;color:#111">${firstName ? 'Hi ' + firstName + ',' : 'Hi,'}</p>
       <p style="margin:0 0 24px;font-size:14px;color:#555;line-height:1.6">
         Thanks for joining ORIVEN. Please verify your email address to keep your account active.
         You have <strong>14 days</strong> from sign-up to complete this.
@@ -2966,7 +2966,10 @@ app.post('/api/signup', express.text({ type: ['text/plain', 'text/*'], limit: '1
   }
   if (typeof req.body === 'string') { try { req.body = JSON.parse(req.body); } catch (_) { req.body = {}; } }
   const v = accounts.validateSignup(req.body);
-  if (v.error) return res.status(400).json({ error: v.error, code: v.code, field: v.field });
+  if (v.error) {
+    onboarding.recordEvent({ name: 'signup_failed', props: { reason: v.code || 'FIELD_INVALID', target: v.field || null } }); // no address or input stored
+    return res.status(400).json({ error: v.error, code: v.code, field: v.field });
+  }
   const { firstName, lastName, email, password, phone } = v.value;
 
   const { data: authData, error: authError } = await supabaseAdmin.auth.admin.createUser({
@@ -2980,6 +2983,7 @@ app.post('/api/signup', express.text({ type: ['text/plain', 'text/*'], limit: '1
     // Translated for the person (services/accounts.js signupAuthError); the
     // provider's own text is only logged, without the address.
     const out = accounts.signupAuthError(authError);
+    onboarding.recordEvent({ name: 'signup_failed', props: { reason: String(out.body.code || 'AUTH_ERROR').slice(0, 40) } });
     console.error('[Signup] Auth user creation failed:', out.body.code, '|', String(authError.code || ''), String(authError.message || '').slice(0, 120));
     return res.status(out.status).json(out.body);
   }
@@ -4110,6 +4114,13 @@ app.post('/api/campaigns', async (req, res) => {
       .maybeSingle();
     if (error) throw error;
     res.json({ campaign: data });
+    // Funnel: the account's first campaign, just created (not a later save of it).
+    try {
+      if (data && data.created_at && Date.now() - new Date(data.created_at).getTime() < 15e3) {
+        const { count } = await supabaseAdmin.from('campaigns').select('id', { count: 'exact', head: true }).eq('user_id', user.id);
+        if (count === 1) onboarding.recordEvent({ name: 'first_campaign_created', userId: user.id, props: { channel: row.platform ? String(row.platform).slice(0, 20) : null } });
+      }
+    } catch (_) { /* analytics never breaks the save */ }
   } catch (err) { _campaignDbUnavailable(err, res, 'save that campaign'); }
 });
 
@@ -7907,6 +7918,7 @@ app.get('/auth/google/callback', async (req, res) => {
   }
 
   console.log('[Google OAuth] âœ… Connected | user:', userId, '| email:', googleEmail, '| accounts:', gadsAccounts.length);
+  onboarding.recordEvent({ name: 'advertising_account_connection_completed', userId: userId, props: { channel: 'google' } });
   return res.redirect(frontendBase + '/app?google_connected=1');
 });
 
@@ -8176,6 +8188,7 @@ app.get('/auth/google', async (req, res) => {
       return res.redirect(frontendBase + '/app?google_error=invalid_token');
     }
     userId = data.user.id;
+    onboarding.recordEvent({ name: 'advertising_account_connection_started', userId, props: { channel: 'google' } });
   } catch (err) {
     console.error('[Google OAuth] /auth/google token validation threw:', err.message);
     return res.redirect(frontendBase + '/app?google_error=auth_error');
@@ -8917,6 +8930,7 @@ app.get('/auth/tiktok', async (req, res) => {
       return res.redirect(frontendBase + '/app?tiktok_error=invalid_token');
     }
     userId = data.user.id;
+    onboarding.recordEvent({ name: 'advertising_account_connection_started', userId, props: { channel: 'tiktok' } });
   } catch (err) {
     console.error('[TikTok OAuth] Token validation error:', err.message);
     return res.redirect(frontendBase + '/app?tiktok_error=auth_error');
@@ -9066,6 +9080,7 @@ app.get('/auth/tiktok/callback', async (req, res) => {
   console.log('[TikTok Callback Step 5] DB read-back | data:', JSON.stringify(readBack));
 
   console.log('[TikTok Callback] Success | user:', userId, '| name:', displayName, '| accounts:', adAccounts.length);
+  onboarding.recordEvent({ name: 'advertising_account_connection_completed', userId: userId, props: { channel: 'tiktok' } });
   return res.redirect(frontendBase + '/app?tiktok_connected=1');
 });
 
@@ -10021,6 +10036,7 @@ app.get('/auth/meta', async (req, res) => {
       return res.redirect(frontendBase + '/app?meta_error=invalid_token');
     }
     userId = data.user.id;
+    onboarding.recordEvent({ name: 'advertising_account_connection_started', userId, props: { channel: 'meta' } });
   } catch (err) {
     console.error('[Meta OAuth] Token validation error:', err.message);
     return res.redirect(frontendBase + '/app?meta_error=auth_error');
@@ -10166,6 +10182,7 @@ app.get('/auth/meta/callback', async (req, res) => {
   }
 
   console.log('[Meta OAuth] âœ… Connected | user:', userId, '| name:', metaUserName, '| accounts:', adAccounts.length);
+  onboarding.recordEvent({ name: 'advertising_account_connection_completed', userId: userId, props: { channel: 'meta' } });
   return res.redirect(frontendBase + '/app?meta_connected=1');
 });
 
@@ -11203,6 +11220,7 @@ app.get('/auth/pinterest', async (req, res) => {
       return res.redirect(frontendBase + '/app?pinterest_error=invalid_token');
     }
     userId = data.user.id;
+    onboarding.recordEvent({ name: 'advertising_account_connection_started', userId, props: { channel: 'pinterest' } });
   } catch (err) {
     console.error('[Pinterest OAuth] /auth/pinterest token validation threw:', err.message);
     return res.redirect(frontendBase + '/app?pinterest_error=auth_error');
@@ -11375,6 +11393,7 @@ app.get('/auth/pinterest/callback', async (req, res) => {
   }
 
   console.log('[Pinterest OAuth] âœ… Connected | user:', userId, '| accounts:', pinAccounts.length);
+  onboarding.recordEvent({ name: 'advertising_account_connection_completed', userId: userId, props: { channel: 'pinterest' } });
   return res.redirect(frontendBase + '/app?pinterest_connected=1');
 });
 
@@ -12032,6 +12051,7 @@ app.get('/auth/snapchat', async (req, res) => {
     const { data, error } = await supabaseAdmin.auth.getUser(token);
     if (error || !data || !data.user) return res.redirect(FRONTEND_URL + '/app?snapchat_error=invalid_token');
     userId = data.user.id;
+    onboarding.recordEvent({ name: 'advertising_account_connection_started', userId, props: { channel: 'snapchat' } });
   } catch (err) {
     console.error('[Snapchat OAuth] token validation failed:', err.message);
     return res.redirect(FRONTEND_URL + '/app?snapchat_error=auth_error');
@@ -12119,6 +12139,7 @@ app.get('/auth/snapchat/callback', async (req, res) => {
   const dbErr = await _snapWrite('upsert', row);
   if (dbErr) { console.error('[Snapchat OAuth] DB upsert error:', dbErr.message); return back('snapchat_error=db'); }
   console.log('[Snapchat OAuth] connected | user:', st.userId, '| ad accounts:', disc.accounts.length, disc.error ? '| discovery failed' : '');
+  onboarding.recordEvent({ name: 'advertising_account_connection_completed', userId: st.userId, props: { channel: 'snapchat' } });
   return back('snapchat_connected=1');
 });
 
@@ -15570,8 +15591,15 @@ app.put('/api/agent', async (req, res) => {
   const id = req.body && req.body.agentId;
   if (!agents.isAgentId(id)) return res.status(400).json({ error: 'Choose one of the six assistants.', code: 'INVALID_AGENT' });
   try {
-    // Chosen once: a different assistant than the saved one is refused.
-    await agents.chooseAgent(supabaseAdmin, user.id, id);
+    // { change: true } (Settings → Your assistant): the signed-in user switches
+    // to another assistant; only their own profile is written. Without it this
+    // is the first choice (onboarding / widget picker): a different assistant
+    // than the saved one is refused, so a stale screen can't replace it.
+    const change = !!(req.body && req.body.change === true);
+    const before = await agents.resolveAgent(supabaseAdmin, user.id);
+    if (change) await agents.assignAgent(supabaseAdmin, user.id, id);
+    else await agents.chooseAgent(supabaseAdmin, user.id, id);
+    if (before.id !== id || !before.assigned) onboarding.recordEvent({ name: 'agent_selection_completed', userId: user.id, props: { source: change ? 'settings' : 'picker' } });
     res.json({ agent: agents.publicAgent(id), assigned: true });
   } catch (err) {
     if (err.code === 'ASSISTANT_ALREADY_CHOSEN') return res.status(409).json({ error: err.message, code: err.code, agent: agents.publicAgent(err.current), assigned: true });
@@ -15676,6 +15704,7 @@ require('./services/growthRoutes').register(app, { getUserFromToken, supabaseAdm
 require('./services/simulationRoutes').register(app, { getUserFromToken, supabaseAdmin });
 onboardingFlow.init({
   db: supabaseAdmin,
+  recordEvent: (e) => onboarding.recordEvent(e),
   aiText: (task, system, user, opts) => _aimlText(task, system, user, opts),
   fetchUrl: (url, opts) => _urlContextFetcher.fetchUrlContext(url, opts),
   validateUrl: (url) => _urlContextFetcher.validateUrlSyntax(url),
@@ -15764,6 +15793,22 @@ app.post('/api/onboarding/website', async (req, res) => {
     const row = await onboardingFlow.analyzeWebsite(user.id, req.body && req.body.url);
     res.json({ session: onboardingFlow.publicView(row) });
   } catch (err) { _flowError(res, 'website POST', err); }
+});
+
+// The free plan preview before payment (onboardingFlow.planPreview): one AI
+// call per set of answers, at most MAX_PREVIEWS per account, no credits.
+// body { regenerate: true } after the answers changed.
+app.post('/api/onboarding/preview', async (req, res) => {
+  const user = await _flowUser(req, res, 'preview', 6, { eligibleOnly: true }); if (!user) return;
+  try {
+    const preview = await onboardingFlow.planPreview(user.id, { regenerate: !!(req.body && req.body.regenerate) });
+    res.set('Cache-Control', 'no-store');
+    res.json({ preview });
+  } catch (err) {
+    if (err && err.code === 'AI_SPEND_LIMIT') return res.status(503).json({ error: 'OrivenAI is busy right now. Please try again in a few minutes.', code: 'BUSY' });
+    if (err && (err.code === 'PLAN_INCOMPLETE' || err instanceof SyntaxError)) return res.status(502).json({ error: 'The preview didn’t come out right. Please try again.', code: 'PREVIEW_FAILED' });
+    _flowError(res, 'preview POST', err);
+  }
 });
 
 async function _flowAccess(userId) {

@@ -125,8 +125,7 @@ const GENERIC = /first name, email and password are required/i;
   // ── D ───────────────────────────────────────────────────────────
   log('\nD. Invalid registration: specific reasons');
   const cases = [
-    [{ email: 'a@b.co', password: 'secret123' }, 'firstName', /Enter your first name\./],
-    [{ firstName: '    ', email: 'a@b.co', password: 'secret123' }, 'firstName', /Enter your first name\./],
+    [{ firstName: 'x'.repeat(81), email: 'a@b.co', password: 'secret123' }, 'firstName', /at most 80 characters/],
     [{ firstName: 'Ann', password: 'secret123' }, 'email', /Enter your email address\./],
     [{ firstName: 'Ann', email: 'not-an-email', password: 'secret123' }, 'email', /Enter a valid email address\./],
     [{ firstName: 'Ann', email: 'ann@nodot', password: 'secret123' }, 'email', /Enter a valid email address\./],
@@ -140,6 +139,9 @@ const GENERIC = /first name, email and password are required/i;
     check(`${JSON.stringify(body).slice(0, 60)} → 400, field "${field}", specific message`, r.status === 400 && r.body.field === field && re.test(r.body.error) && !GENERIC.test(r.body.error), r.body);
   }
   check('…none of them created an account', H.AUTH.users.length === u0);
+  // Email + password is enough (2026-12): names are optional and asked later.
+  r = await signup({ email: 'noname@example.com', password: 'secret123' });
+  check('email + password only → account created; first name stored as empty (asked later)', r.status === 200 && users('noname@example.com').length === 1, r.body);
   r = await H.call('POST', '/api/signup', null, JSON.stringify({ firstName: 'Tex', email: 'tex@example.com', password: 'secret123' }), Object.assign(ip(), { 'Content-Type': 'text/plain;charset=UTF-8' }));
   check('a JSON body sent as text/plain is read (was: every field "missing")', r.status === 200 && users('tex@example.com').length === 1, r.body);
   r = await signup({ first_name: 'Sam', last_name: 'Lee', email: 'sam@example.com', password: 'secret123' });

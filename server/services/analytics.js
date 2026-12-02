@@ -311,6 +311,35 @@ async function dashboard({ from, to }) {
     ],
   };
 
+  // F. The onboarding journey (2026-12 funnel events): the same cohort, step by
+  // step, from the events each step records on the server (services/onboarding.js,
+  // services/onboardingFlow.js, server.js). Website clicks are anonymous counts
+  // in the range (only visitors who allowed statistics).
+  const JOURNEY = ['onboarding_started', 'business_profile_completed', 'marketing_plan_generation_completed', 'agent_selection_completed', 'dashboard_opened',
+    'advertising_account_connection_completed', 'first_creative_created', 'first_campaign_created', 'payment_completed'];
+  const SITE = ['hero_get_started_click', 'demo_click', 'pricing_click', 'feature_interaction', 'agent_section_interaction', 'signup_started', 'signup_failed'];
+  let jEvents = [], sEvents = [];
+  try {
+    jEvents = await _pageAll(() => _db.from('events').select('event_name, user_id').gte('created_at', fromIso).in('event_name', JOURNEY));
+    sEvents = await _pageAll(() => _db.from('events').select('event_name').gte('created_at', fromIso).lte('created_at', toIso).in('event_name', SITE));
+  } catch (e) { if (!isMissing(e)) throw e; }
+  const inCohort = new Set(cohort.map((p) => p.id));
+  const reached = (names) => new Set(jEvents.filter((e) => names.includes(e.event_name) && inCohort.has(e.user_id)).map((e) => e.user_id)).size;
+  out.journey = {
+    since: '2026-12',
+    steps: [
+      { key: 'signups', label: 'Signups', value: cohort.length },
+      { key: 'onboarding', label: 'Started setup', value: reached(['onboarding_started']) },
+      { key: 'profile', label: 'Business profile complete', value: reached(['business_profile_completed']) },
+      { key: 'plan', label: 'First plan written', value: reached(['marketing_plan_generation_completed']) },
+      { key: 'agent', label: 'Assistant chosen', value: reached(['agent_selection_completed']) },
+      { key: 'paid', label: 'Paid', value: reached(['payment_completed']) },
+      { key: 'dashboard', label: 'Opened the Dashboard', value: reached(['dashboard_opened']) },
+      { key: 'active', label: 'First action (ad account, ad or campaign)', value: reached(['advertising_account_connection_completed', 'first_creative_created', 'first_campaign_created']) },
+    ],
+    site: Object.fromEntries(SITE.map((n) => [n, sEvents.filter((e) => e.event_name === n).length])),
+  };
+
   // Tracking coverage — when each data source started, so missing history
   // reads as "not tracked yet", never as zero.
   const firstOf = async (table, col) => { const r = await _db.from(table).select(col).order(col, { ascending: true }).limit(1); return r.error ? null : (r.data && r.data[0] && r.data[0][col]) || null; };

@@ -57,7 +57,7 @@ const STEPS = ['welcome',
   'goals', 'goals-success',
   'marketing', 'marketing-challenge', 'marketing-paid',
   'budget', 'budget-capacity', 'quote2',
-  'assistant', 'analyzing', 'ready', 'paywall', 'done'];
+  'preview', 'assistant', 'analyzing', 'ready', 'paywall', 'done'];
 
 // The six assistants, exactly as introduced on the public site (index.html
 // #agents). The persona is used for the plan's voice and, once chosen, for
@@ -123,8 +123,10 @@ let _fetchUrl = null;    // urlContextFetcher.fetchUrlContext
 let _validateUrl = null; // urlContextFetcher.validateUrlSyntax
 let _onComplete = null;  // (userId) => Promise — marks profiles onboarding complete
 let _runAs = (userId, fn) => fn(); // (userId, fn) => runs fn in an AI-usage context for that account
-function init({ db, aiText, fetchUrl, validateUrl, onComplete, runAs }) {
-  _db = db; _aiText = aiText; _fetchUrl = fetchUrl; _validateUrl = validateUrl; _onComplete = onComplete || null;
+let _record = null;      // ({ name, userId, props }) => void — funnel events (services/onboarding.js recordEvent)
+function _event(name, userId, props) { try { if (_record && userId) _record({ name, userId, props }); } catch (_) { /* analytics never breaks the flow */ } }
+function init({ db, aiText, fetchUrl, validateUrl, onComplete, runAs, recordEvent }) {
+  _db = db; _aiText = aiText; _fetchUrl = fetchUrl; _validateUrl = validateUrl; _onComplete = onComplete || null; _record = recordEvent || null;
   if (runAs) _runAs = runAs;
 }
 
@@ -198,6 +200,7 @@ function publicView(row) {
     plan: { status: row.plan_status, attemptsLeft: Math.max(0, MAX_PLAN_ATTEMPTS - (row.plan_attempts || 0)), error: row.plan_status === 'failed' ? (row.plan_error || 'generation_failed') : null },
     unlocked: !!row.unlocked_at,
     missing: missingAnswers(row.answers),
+    preview: _previewView(row),
   };
 }
 
@@ -258,11 +261,20 @@ async function saveProgress(userId, body) {
   }
   const { error } = await _db.from(TABLE).update(patch).eq('user_id', userId);
   if (error) throw error;
+  // Funnel events (services/onboarding.js; one-time events are kept once per
+  // account by the events table). Only what this save actually changed.
+  if (patch.step && patch.step !== 'welcome' && (row.step || 'welcome') === 'welcome') _event('onboarding_started', userId);
+  if (patch.answers) {
+    const hadAny = Object.keys(row.answers || {}).some((k) => row.answers[k] && Object.keys(row.answers[k]).length);
+    if (!hadAny) _event('business_profile_started', userId);
+    if (missingAnswers(row.answers || {}).length && !missingAnswers(patch.answers).length) _event('business_profile_completed', userId);
+  }
   // The chosen assistant is the account's personal assistant from now on —
   // stored on the profile right away, paid or not (services/agents.js reads
   // it there first). A failed write is retried on the next read
   // (agents.resolveAgent copies it from this session).
   if (patch.assistant) {
+    if (row.assistant !== patch.assistant) _event('agent_selection_completed', userId, { source: 'onboarding' });
     try { await _agents.assignAgent(_db, userId, patch.assistant); }
     catch (err) { console.warn('[OnboardingFlow] assistant not stored on the profile yet:', err.code || err.message); }
   }
@@ -381,6 +393,108 @@ async function analyzeWebsite(userId, rawUrl) {
       : (aiOk ? 'We read your website but found nothing we could confirm word for word. Continue with your own answers.'
         : 'We reached your website but couldn’t analyse it right now. Continue with your own answers.'),
   }), true);
+}
+
+// ── Plan preview (free, before payment) ──────────────────────────
+// A short first version of the plan from the owner's answers only, so they
+// see what OrivenAI makes of their business before buying. The full plan for
+// the purchased period is still written after payment (startPlan). One AI
+// call, at most MAX_PREVIEWS per account (cached per set of answers), within
+// the onboarding's daily AI cap. Stored in onboarding_sessions.analysis.preview
+// (replaced by the full analysis at payment). Facts come only from the
+// answers; what is assumed or missing is said so.
+const MAX_PREVIEWS = 3;
+const PREVIEW_CHANNELS = ['Meta', 'Google', 'TikTok', 'Pinterest', 'Snapchat'];
+function _answersKey(answers) { return require('crypto').createHash('sha256').update(JSON.stringify(answers || {})).digest('hex').slice(0, 16); }
+
+function previewPrompt(analysis) {
+  const maxCh = analysis.budget_and_capacity.max_active_channels.value;
+  const system = `You are OrivenAI's planning assistant. Write a short FIRST VERSION of a paid-advertising plan for the business in the INPUT, so the owner can see what their full plan will be built on. Address the owner as "you".
+
+Rules:
+- Use only the INPUT. Each value is labelled with its source: "user" (the owner's answer), "user_confirmed_website", "website" (read from their site, not confirmed: say "your website says…"), "derived" (planning rules from their budget and time).
+- Never invent facts: no competitors, market sizes, statistics, prices, customer numbers or results that are not in the INPUT. No research has been done yet: do not claim any.
+- Where you make an assumption, list it under "assumptions". Where the INPUT lacks something a good plan needs (for example competitors or proof points), list it under "missing" — things OrivenAI's research or the owner can add later.
+- Respect budget_and_capacity: at most ${maxCh} ad platforms, chosen from Meta, Google, TikTok, Pinterest, Snapchat; a budget note that fits the stated monthly budget (with "No fixed budget yet": no euro amounts beyond an optional small test the owner decides on). Snapchat only for website visits or awareness, never to drive sales or leads directly.
+- Be specific to this business: name its offer, audience, area and goal. No generic filler. Plain text, no markdown.
+
+Reply with JSON only, exactly this shape:
+{"summary":"2 sentences","business":"1-2 sentences","audience":"1-2 sentences","objective":"1 sentence with how to measure it","channels":[{"channel":"Meta|Google|TikTok|Pinterest|Snapchat","why":"1 sentence"}],"budget":"1-2 sentences","first_steps":["",""],"assumptions":[""],"missing":[""]}
+Limits: ${maxCh} channels, 3 first steps, 3 assumptions, 3 missing items.`;
+  return { system, user: 'INPUT (JSON):\n' + JSON.stringify(analysis) };
+}
+
+function sanitizePreview(raw, maxCh) {
+  const t = (v, n) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, n) : '');
+  const list = (v, n, len) => (Array.isArray(v) ? v.map((x) => t(x, len)).filter(Boolean).slice(0, n) : []);
+  const r = raw && typeof raw === 'object' ? raw : {};
+  const seen = new Set();
+  const channels = (Array.isArray(r.channels) ? r.channels : []).map((c) => {
+    const name = PREVIEW_CHANNELS.find((x) => x.toLowerCase() === String((c && c.channel) || '').trim().toLowerCase());
+    if (!name || seen.has(name)) return null;
+    seen.add(name);
+    return { channel: name, why: t(c.why, 240) };
+  }).filter(Boolean).slice(0, maxCh || 3);
+  const out = {
+    summary: t(r.summary, 420), business: t(r.business, 360), audience: t(r.audience, 360), objective: t(r.objective, 280), channels, budget: t(r.budget, 320),
+    first_steps: list(r.first_steps, 3, 220), assumptions: list(r.assumptions, 3, 220), missing: list(r.missing, 3, 220),
+  };
+  if (!out.summary || !channels.length) { const e = new Error('preview incomplete'); e.code = 'PLAN_INCOMPLETE'; throw e; }
+  return out;
+}
+
+// Which of the six assistants fits these answers best — rules on the owner's
+// own answers (no AI), with the answer that decided it. The owner chooses.
+function recommendAgent(answers) {
+  const a = answers || {}, M = a.marketing || {}, G = a.goals || {};
+  const byChallenge = { ad_costs: 'metric', time: 'flux', what_to_post: 'nova', inconsistent: 'nova', visibility: 'nova', no_strategy: 'vector', leads: 'momentum', sales: 'momentum' };
+  const byGoal = { awareness: 'nova', presence: 'nova', launch: 'scout', retention: 'metric', leads: 'momentum', sales: 'momentum', traffic: 'momentum' };
+  if (byChallenge[M.challenge]) return { id: byChallenge[M.challenge], basis: 'challenge', answer: LABELS.challenge[M.challenge] || null };
+  if (byGoal[G.primary]) return { id: byGoal[G.primary], basis: 'goal', answer: LABELS.goal[G.primary] || null };
+  return { id: 'vector', basis: 'default', answer: null };
+}
+
+function _previewView(row) {
+  const an = (row && row.analysis) || {};
+  const pv = an.preview || null;
+  return {
+    preview: pv ? pv.preview : null, generatedAt: pv ? pv.at : null,
+    current: !!(pv && row && pv.key === _answersKey(row.answers)), left: Math.max(0, MAX_PREVIEWS - (an.preview_count || 0)),
+    recommended: recommendAgent(row && row.answers),
+  };
+}
+
+async function planPreview(userId, opts) {
+  const row = await ensureSession(userId);
+  const missing = missingAnswers(row.answers || {});
+  if (missing.length) throw new FlowError(400, 'ANSWERS_INCOMPLETE', 'A few answers are still missing.', missing);
+  if (row.plan_status === 'generating' || row.plan_status === 'ready') throw new FlowError(409, 'PLAN_EXISTS', 'Your full marketing plan is already being written.');
+  const view = _previewView(row);
+  if (view.preview && view.current && !(opts && opts.regenerate)) return view;
+  if (!view.left) {
+    if (view.preview) return view; // the last one stays; no more AI calls for this account
+    throw new FlowError(429, 'PREVIEW_LIMIT', 'You’ve used the free previews. Your full plan is written after you choose a plan.');
+  }
+  if (!_aiBudgetLeft()) throw new FlowError(503, 'BUSY', 'OrivenAI is busy right now. Please try again in a few minutes.');
+  const an = Object.assign({}, row.analysis || {});
+  an.preview_count = (an.preview_count || 0) + 1; // counted before the call: a failed call uses one too
+  const claim = await _db.from(TABLE).update({ analysis: an, updated_at: new Date().toISOString() }).eq('user_id', userId).eq('plan_status', 'none');
+  if (claim.error) throw claim.error;
+  _countAiCall();
+  _event('marketing_plan_generation_started', userId, { kind: 'preview' });
+  const analysis = buildAnalysis(row);
+  const { system, user } = previewPrompt(analysis);
+  const data = await _aiText('onboarding-plan', system, user, { max_tokens: 1400, returnFull: true });
+  const choice = data && typeof data === 'object' && data.choices && data.choices[0];
+  const content = typeof data === 'string' ? data : (choice && choice.message && choice.message.content) || '';
+  const finish = (choice && choice.finish_reason) || null;
+  if (!content || (finish && !['stop', 'end_turn', 'stop_sequence'].includes(finish))) { const e = new Error('preview cut off'); e.code = 'PLAN_INCOMPLETE'; throw e; }
+  const preview = sanitizePreview(_parseJson(content), analysis.budget_and_capacity.max_active_channels.value);
+  an.preview = { key: _answersKey(row.answers), at: new Date().toISOString(), preview };
+  const { error } = await _db.from(TABLE).update({ analysis: an, updated_at: an.preview.at }).eq('user_id', userId).eq('plan_status', 'none');
+  if (error) throw error;
+  _event('marketing_plan_generation_completed', userId, { kind: 'preview' });
+  return _previewView(Object.assign({}, row, { analysis: an }));
 }
 
 // ── Analysis (deterministic; the plan's only input) ───────────────
@@ -1153,7 +1267,7 @@ async function recover(userId, ctx, body) {
 }
 
 module.exports = {
-  init, available, getRow, ensureSession, saveProgress, analyzeWebsite, startPlan, getPlan, regeneratePlan, horizonForDays, completeAfterPayment, getProgress, setStep, paidPlanId: _paidPlanId, recoveryState, recover, legacyPrefill, fieldSpec,
+  init, available, getRow, planPreview, previewPrompt, sanitizePreview, recommendAgent, MAX_PREVIEWS, ensureSession, saveProgress, analyzeWebsite, startPlan, getPlan, regeneratePlan, horizonForDays, completeAfterPayment, getProgress, setStep, paidPlanId: _paidPlanId, recoveryState, recover, legacyPrefill, fieldSpec,
   publicView, buildAnalysis, mergeAnswers, cleanSection, missingAnswers, classifyFetchFailure, verifySuggestions,
   sanitizePlan, sanitizeTasks, planPrompt, roadmapPrompt, planSteps, horizonFor, OUTSIDE_WORK, normalizeUrl, FlowError,
   ASSISTANTS, STEPS, CHOICES, LABELS, PLAN_SECTIONS, HORIZONS, STEP_AREAS, MAX_PLAN_ATTEMPTS, MAX_WEBSITE_READS,
