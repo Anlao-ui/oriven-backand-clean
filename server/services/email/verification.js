@@ -30,7 +30,7 @@ async function sendVerification({ to, firstName, verifyUrl, tokenHash, smtpSend 
   try { if (await lifecycle.isSuppressed(to)) return { via: 'none', reason: 'suppressed' }; } catch (_) {}
   let resendError = null;
   if (sender.canDeliver(to)) {
-    const out = templates.render('verify_email', { firstName, verifyUrl, validDays: VALID_DAYS }, { appUrl: 'https://orivenai.com/app' });
+    const out = templates.render('verify_email', { firstName, verifyUrl, validDays: VALID_DAYS }, { appUrl: 'https://joincamo.com/app' });
     const r = await sender.send({
       to, subject: out.subject, html: out.html, text: out.text,
       tags: [{ name: 'template', value: 'verify_email' }],

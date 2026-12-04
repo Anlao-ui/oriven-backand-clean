@@ -1,6 +1,6 @@
-// ── Stripe ⇄ OrivenAI billing reconciliation ─────────────────────
+// ── Stripe ⇄ CAMO billing reconciliation ─────────────────────
 //
-// One place that turns Stripe's subscription state into OrivenAI's plan
+// One place that turns Stripe's subscription state into CAMO's plan
 // state. Rules:
 //
 //  • Stripe is the authority. A plan is derived from the subscription's

@@ -70,7 +70,7 @@ Needs `docs/migrations/2026-10-onboarding-sessions.sql`; without that table the 
 | `EMAIL_MODE` | `off` (default) — Resend sends nothing · `test` — only addresses in `EMAIL_TEST_ALLOWLIST` receive email (subject `[TEST]`), with separate records/idempotency keys · `live` — real delivery. |
 | `EMAIL_TEST_ALLOWLIST` | Comma-separated test addresses (your own). In `test` mode nothing else is processed or sent. |
 | `RESEND_API_KEY` | Resend sending key (secret). |
-| `EMAIL_FROM` | Sender on the verified Resend domain, e.g. `OrivenAI <hello@mail.orivenai.com>`. |
+| `EMAIL_FROM` | Sender on the verified Resend domain, e.g. `CAMO <support@joincamo.com>`. |
 | `EMAIL_REPLY_TO` | Optional reply-to address. |
 | `EMAIL_UNSUBSCRIBE_SECRET` | Long random string; signs unsubscribe links. Without it, marketing emails are skipped. |
 | `RESEND_WEBHOOK_SECRET` | `whsec_…` signing secret of the Resend webhook (`/api/email/webhook`). Without it, every webhook call is rejected. |

@@ -16,13 +16,13 @@ const html = t.html;
 const text = html.replace(/<style[\s\S]*?<\/style>/g, '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&rarr;/g, '→').replace(/\s+/g, ' ');
 
 console.log('\nA. Content');
-check('subject: "Reset your OrivenAI password"', t.subject === 'Reset your OrivenAI password');
+check('subject: "Reset your CAMO password"', t.subject === 'Reset your CAMO password');
 check('headline "Reset your password"', /<h1[^>]*>Reset your password<\/h1>/.test(html));
-check('description', text.includes('We received a request to reset the password for your OrivenAI account.'));
+check('description', text.includes('We received a request to reset the password for your CAMO account.'));
 check('primary button "Reset Password"', /class="btn"[\s\S]*?>Reset Password&nbsp;&rarr;<\/a>/.test(html));
 check('footer: "If you did not request this change, you can safely ignore this email."', text.includes('If you did not request this change, you can safely ignore this email.'));
-check('OrivenAI branding: logo, name, lime button, dark header', html.includes('https://orivenai.com/assets/orivenlogo.png') && />OrivenAI</.test(html) && /bgcolor="#B7FF2A"/.test(html) && /bgcolor="#0A0A0A"/.test(html));
-check('contact address in the footer', html.includes('mailto:contact@orivenai.com'));
+check('CAMO branding: logo, name, purple button', html.includes('https://joincamo.com/assets/camo/camo-mascot-white-128.png') && />CAMO</.test(html) && /bgcolor="#7041C8"/.test(html));
+check('contact address in the footer', html.includes('mailto:support@joincamo.com'));
 check('mobile layout + hidden preheader', /max-width:620px/.test(html) && /display:none;max-height:0/.test(html));
 check('no marketing: no unsubscribe link, no prices or plans', !/unsubscribe/i.test(html) && !/€|Starter|Creator|Professional/.test(text));
 
@@ -38,7 +38,7 @@ let fresh = true;
 try { execFileSync(process.execPath, [path.join(ROOT, 'scripts/supabase-email-templates.js'), '--check'], { stdio: 'pipe' }); } catch (_) { fresh = false; }
 check('docs/email/supabase-reset-password.html matches the source (scripts/supabase-email-templates.js --check)', fresh);
 const doc = fs.readFileSync(path.join(ROOT, 'docs/email/supabase-reset-password.html'), 'utf8');
-check('docs file names where it goes and its subject', /Supabase → Authentication → Emails → "Reset password"\. Subject: Reset your OrivenAI password/.test(doc));
+check('docs file names where it goes and its subject', /Supabase → Authentication → Emails → "Reset password"\. Subject: Reset your CAMO password/.test(doc));
 check('lifecycle templates untouched (Supabase template is not in TEMPLATES)', !Object.keys(T.TEMPLATES).some((k) => /reset|password/i.test(k)));
 
 console.log(`\n${pass} passed, ${fail} failed`);

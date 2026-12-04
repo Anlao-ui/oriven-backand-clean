@@ -58,7 +58,7 @@ function since() {
   const t = process.env.EMAIL_LIFECYCLE_SINCE ? Date.parse(process.env.EMAIL_LIFECYCLE_SINCE) : NaN;
   return Number.isFinite(t) ? new Date(t) : onboarding.since();
 }
-function appUrl() { return process.env.FRONTEND_URL ? String(process.env.FRONTEND_URL).replace(/\/$/, '') + '/app' : 'https://orivenai.com/app'; }
+function appUrl() { return process.env.FRONTEND_URL ? String(process.env.FRONTEND_URL).replace(/\/$/, '') + '/app' : 'https://joincamo.com/app'; }
 function apiUrl() { return (process.env.PUBLIC_API_URL || 'https://oriven-backand-clean.onrender.com').replace(/\/$/, ''); }
 const emailHash = (e) => crypto.createHash('sha256').update(String(e || '').trim().toLowerCase()).digest('hex');
 
@@ -256,7 +256,7 @@ async function setConsent(userId, optIn, source) {
 // marketing_opt_in alone doesn't say WHICH wording the person agreed to:
 //   signup checkbox   "Send me tips and product updates by email"  → no offers
 //   Settings switch   "…product updates, new features, tips, and special
-//                     offers from OrivenAI" (live since the 2026-10-09 17:43
+//                     offers from CAMO" (live since the 2026-10-09 17:43
 //                     +02:00 deploy; before that "Product tips and updates")
 //   Control Center    the same "…and special offers" wording ('offers_invite')
 // So promotional email needs consent recorded from one of those two sources,

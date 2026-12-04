@@ -64,7 +64,7 @@ H.net.handler = async (u, opts) => {
   r = await call('POST', '/api/audiences', u.tok, { audience: sg });
   const aud = r.body.audience;
   const prof = H.rows('creative_assets').find((a) => a.kind === 'audience_profile' && a.content && a.content.audienceId === (aud && aud.id));
-  check('A5. saving: an audience in business_audiences (also shown in Control Center) + its targeting profile, marked "prepared in OrivenAI — not created in an ad platform"', r.status === 200 && aud && aud.name === 'Gift shoppers in Utrecht' && aud.interests === 'Gifts, Home decor' && prof && prof.content.status === 'prepared' && /not created in an ad platform/.test(prof.content.statusNote), r.body);
+  check('A5. saving: an audience in business_audiences (also shown in Control Center) + its targeting profile, marked "prepared in CAMO — not created in an ad platform"', r.status === 200 && aud && aud.name === 'Gift shoppers in Utrecht' && aud.interests === 'Gifts, Home decor' && prof && prof.content.status === 'prepared' && /not created in an ad platform/.test(prof.content.statusNote), r.body);
   r = await call('GET', '/api/audiences', u.tok);
   check('A6. listed with its profile and a one-line text for campaigns', r.status === 200 && r.body.audiences.length === 1 && r.body.audiences[0].profile.targeting.meta.age_max === 44 && /Gift shoppers in Utrecht — 25–44, Utrecht/.test(r.body.audiences[0].text), r.body.audiences[0]);
   r = await call('PUT', '/api/audiences/' + aud.id, u.tok, { audience: Object.assign({}, sg, { name: 'Gift shoppers (Utrecht + Amersfoort)', location: 'Utrecht, Amersfoort' }) });

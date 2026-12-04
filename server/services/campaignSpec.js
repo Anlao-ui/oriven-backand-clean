@@ -27,7 +27,7 @@
 // Sources: every user-facing setting carries where it came from —
 //   'user'    chosen by the user (review UI, Chat, budget dialog)
 //   'profile' read from the business profile / saved advertising preference
-//   'auto'    a safe technical default chosen by OrivenAI
+//   'auto'    a safe technical default chosen by CAMO
 //   'ai'      written by the AI (copy, keywords, assets)
 //   'missing' must be provided before publishing
 //
@@ -99,7 +99,7 @@ const _COUNTRY_LOOKUP = (() => {
   return m;
 })();
 // Free text → ISO codes. Returns null when ANY part can't be read with
-// certainty ("Benelux", a city, a typo): OrivenAI then asks, never guesses.
+// certainty ("Benelux", a city, a typo): CAMO then asks, never guesses.
 function parseCountries(input) {
   if (input == null) return null;
   const list = Array.isArray(input) ? input : String(input).split(/,|;|\/|\+|&|\band\b|\ben\b|\bund\b|\bet\b/i);
@@ -170,7 +170,7 @@ const META_PLACEMENTS = { automatic: 'Facebook and Instagram (automatic placemen
 // tag is required for these events (Pinterest objective-simplification docs).
 const PINTEREST_CONVERSION_EVENTS = { Sales: ['CHECKOUT', 'ADD_TO_CART'], Leads: ['LEAD', 'SIGNUP'] };
 // TikTok: daily budgets must EXCEED 20 (ad group) / 50 (campaign) in USD
-// (TikTok help: "About budgets"). OrivenAI sets the budget on the ad group
+// (TikTok help: "About budgets"). CAMO sets the budget on the ad group
 // only, so the 20 floor applies; for EUR/GBP the same floor is used.
 const TIKTOK_MIN_ADGROUP_DAILY = 20;
 const TIKTOK_MIN_CURRENCIES = ['USD', 'EUR', 'GBP'];
@@ -186,7 +186,7 @@ const GOOGLE_SNIPPET_HEADERS = ['Amenities', 'Brands', 'Courses', 'Degree progra
 const GOOGLE_MATCH_TYPES = ['BROAD', 'PHRASE', 'EXACT'];
 const TIKTOK_AGE_GROUPS = [['AGE_18_24', 18, 24], ['AGE_25_34', 25, 34], ['AGE_35_44', 35, 44], ['AGE_45_54', 45, 54], ['AGE_55_100', 55, 100]];
 
-// What each platform/goal combination needs and whether OrivenAI can
+// What each platform/goal combination needs and whether CAMO can
 // publish it today. An unsupported combination is BLOCKED with a reason —
 // never swapped for a different objective.
 // Publishable platform capabilities — read from services/createCompat.js,
@@ -209,7 +209,7 @@ const SUPPORT = {
 // How many ad sets / ad groups / ad squads and ads one campaign may have when
 // the structure is set per ad (manual Create). `src` says where the number
 // comes from: 'platform' = the platform's documented limit, 'orivenai' = a
-// limit OrivenAI sets because every group and ad is a separate API call during
+// limit CAMO sets because every group and ad is a separate API call during
 // publishing (kept well under the platforms' own much higher limits).
 const STRUCTURE_LIMITS = {
   meta: { groups: 20, ads: 50, src: { groups: 'orivenai', ads: 'platform' }, adsNote: 'Meta allows up to 50 ads in one ad set.' },
@@ -387,7 +387,7 @@ function buildSpec(pkg, platform, ctx) {
   const ov = overridesOf(pkg);
   const o = pkg[PK[platform]] || {};
   const s = pkg.strategy || {};
-  const name = _str(pkg.campaignName || s.goal || 'OrivenAI campaign').slice(0, 200);
+  const name = _str(pkg.campaignName || s.goal || 'CAMO campaign').slice(0, 200);
   const goal = goalOf(pkg);
   const src = {};
 
@@ -476,7 +476,7 @@ function buildSpec(pkg, platform, ctx) {
     src.placement = o.placement ? 'user' : 'auto';
     // Extra Meta objectives older Create screens offered (Engagement, App
     // Promotion) can't be published: Engagement needs an on-post
-    // destination and App Promotion an app id, neither of which OrivenAI
+    // destination and App Promotion an app id, neither of which CAMO
     // sends. Such a package publishes with the standard objective for its
     // goal — and the review says so (validate: objective_unsupported).
     const metaObjKey = o.objective ? campaignGoals.META_OBJECTIVE_MAP[String(o.objective).trim().toLowerCase().replace(/\s+/g, '_')] : null;
@@ -616,7 +616,7 @@ function buildSpec(pkg, platform, ctx) {
 
   if (platform === 'tiktok') {
     // Video Views (VIDEO_VIEWS / VIDEO_VIEW / CPV, campaignGoals.TIKTOK_EXTENDED_OBJECTIVES) is the
-    // one extra TikTok objective OrivenAI publishes; the others need setup OrivenAI can't do (see createCompat).
+    // one extra TikTok objective CAMO publishes; the others need setup CAMO can't do (see createCompat).
     // Only packages from manual Create choose it explicitly; older packages that carried "Video Views" from
     // earlier Create screens keep publishing with their goal's objective (with the warning below), unchanged.
     const ttObj = pkg.creationMode === 'manual' && String(o.objective || '').replace(/[\s_]/g, '').toLowerCase() === 'videoviews' ? campaignGoals.TIKTOK_EXTENDED_OBJECTIVES.VideoViews : null;
@@ -667,10 +667,10 @@ function buildSpec(pkg, platform, ctx) {
 
   if (platform === 'snapchat') {
     // Snap Ads: Campaign → Ad Squad → Ad (WEB_VIEW creative: full-screen Top
-    // Snap with a swipe-up to the website). Budget is per ad squad; OrivenAI
+    // Snap with a swipe-up to the website). Budget is per ad squad; CAMO
     // splits the confirmed daily budget evenly, so the total equals what the
     // user set. One country per campaign (Snap requires a language entry for
-    // multi-country targeting, which OrivenAI doesn't send).
+    // multi-country targeting, which CAMO doesn't send).
     const cfg = SNAP.GOAL_CONFIG[goal] || null;
     const fmtWanted = String((pkg.inputs && pkg.inputs.format) || pkg.creativeFormat || o.creativeType || '').toLowerCase();
     const wantsVideo = fmtWanted === 'video' || fmtWanted === 'videos';
@@ -774,7 +774,7 @@ function validate(spec, ctx) {
   if (u === 'missing') add('error', 'tracking.destinationUrl', 'url_missing', 'Add the page people land on after clicking the ad.');
   else if (u === 'invalid') add('error', 'tracking.destinationUrl', 'url_invalid', 'The destination “' + spec.tracking.destinationUrl + '” isn’t a valid web address (start with https://).', { params: { url: spec.tracking.destinationUrl } });
 
-  // Structure set per ad (manual Create): the platform's (or OrivenAI's) limits.
+  // Structure set per ad (manual Create): the platform's (or CAMO's) limits.
   if (spec.structure && spec.structure.explicit) {
     const L = spec.structure.limits || {};
     const unit = p === 'meta' ? 'ad sets' : p === 'snapchat' ? 'ad squads' : 'ad groups';

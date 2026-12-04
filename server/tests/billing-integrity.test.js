@@ -289,7 +289,7 @@ const invoice = (sub, reason, extra) => Object.assign({ id: 'in_' + Math.random(
   await hook('invoice.payment_succeeded', invoice(S.subs.sub_B, 'subscription_cycle'));
   check('out-of-order: invoice paid first → plan Creator + 2500 credits from Stripe state', prof('uB').subscription_status === 'creator' && prof('uB').credits_balance === 2500);
 
-  out('\nD. Stripe failures leave OrivenAI state unchanged');
+  out('\nD. Stripe failures leave CAMO state unchanged');
   for (const [label, op] of [['subscription retrieve', 'retrieve']]) {
     reset();
     S.fail[op] = stripeErr('Stripe is down');

@@ -6,7 +6,7 @@
 const crypto = require('crypto');
 const { boot, reporter } = require('./helpers/mockServer');
 const WH_SECRET = 'whsec_' + Buffer.from('test-webhook-secret-32-bytes!!!!').toString('base64');
-const H = boot({ port: 5600, env: { EMAIL_UNSUBSCRIBE_SECRET: 'unsub-test-secret', RESEND_WEBHOOK_SECRET: WH_SECRET, PUBLIC_API_URL: 'http://127.0.0.1:5600', FRONTEND_URL: 'https://orivenai.com', EMAIL_LIFECYCLE_SINCE: '2026-06-01T00:00:00Z' } });
+const H = boot({ port: 5600, env: { EMAIL_UNSUBSCRIBE_SECRET: 'unsub-test-secret', RESEND_WEBHOOK_SECRET: WH_SECRET, PUBLIC_API_URL: 'http://127.0.0.1:5600', FRONTEND_URL: 'https://joincamo.com', EMAIL_LIFECYCLE_SINCE: '2026-06-01T00:00:00Z' } });
 const { check, log, done } = reporter();
 const DAY = 864e5, now = Date.now();
 const ago = (d) => new Date(now - d * DAY).toISOString();
@@ -42,16 +42,16 @@ const P = (id, created, extra) => Object.assign({ id, email: id + '@example.inva
 
   log('\nB. Templates');
   for (const k of Object.keys(T.TEMPLATES)) {
-    const out = T.render(k, { firstName: 'Sam', plan: 'starter', kind: 'create', action: 'research', price: '9.95' }, { appUrl: 'https://orivenai.com/app', unsubscribeUrl: 'https://x/u' });
+    const out = T.render(k, { firstName: 'Sam', plan: 'starter', kind: 'create', action: 'research', price: '9.95' }, { appUrl: 'https://joincamo.com/app', unsubscribeUrl: 'https://x/u' });
     check(`${k}: subject, html, text, category`, out.subject && /<html/.test(out.html) && out.text && ['service', 'marketing'].includes(out.category));
     if (out.category === 'marketing') check(`${k}: marketing email shows the unsubscribe link`, /https:\/\/x\/u/.test(out.html));
   }
-  const w = T.render('welcome', { firstName: '<script>x</script>' }, { appUrl: 'https://orivenai.com/app' });
+  const w = T.render('welcome', { firstName: '<script>x</script>' }, { appUrl: 'https://joincamo.com/app' });
   check('names are HTML-escaped', !/<script>x/.test(w.html) && /&lt;script&gt;/.test(w.html));
   check('no free first ad offered (retired with the free plan)', ['free', 'paid'].every((plan) => { const r = T.render('first_ad_reminder', { plan, freeFirstAd: true }, { appUrl: 'a' }); return !/free/i.test(r.subject + r.html + r.text); }));
 
   // Plan-aware copy: an account with access reads its own plan's credits.
-  const CTX = { appUrl: 'https://orivenai.com/app', unsubscribeUrl: 'https://x/u' };
+  const CTX = { appUrl: 'https://joincamo.com/app', unsubscribeUrl: 'https://x/u' };
   for (const plan of ['starter', 'creator', 'professional']) {
     const r = T.render('first_ad_reminder', { plan, hasAccess: true, freeFirstAd: true }, CTX);
     check(`first-ad reminder (${plan}): no Free-plan or free-ad text, shows its own credits`, !/free/i.test(r.html + r.text + r.subject) && r.html.includes(T.PLAN_INTRO[plan].name + ' plan includes') && r.text.includes(T.PLAN_INTRO[plan].credits.toLocaleString('en-US') + ' credits'), r.text);
@@ -77,7 +77,7 @@ const P = (id, created, extra) => Object.assign({ id, email: id + '@example.inva
   check('plans email: all five plans, prices excl. VAT (added at checkout), English number format, no auto-renewal', ['Flex: €17 for 14 days, 1,050 credits', 'Annual: €245 for 12 months, 15,000 credits'].every((t) => ue.html.includes(t)) && /prices excl\. VAT — the VAT for your location is added at checkout/.test(ue.html) && !/include VAT/i.test(ue.html + ue.text) && /Nothing renews automatically/.test(ue.html) && !/1\.000|Starter|Free/.test(ue.html + ue.text));
   const pq = T.render('paid_onboarding', { plan: 'paid', period: 'semiannual', accessExpiresAt: '2027-04-30T10:00:00Z' }, CTX);
   check('paid onboarding (Semi-Annual): credits, access end, no auto-renewal, no "cancel" wording', /Welcome to Semi-Annual/.test(pq.html) && /8,850 credits for 6 months/.test(pq.text) && /until 30 April 2027/.test(pq.text) && /doesn’t renew automatically/.test(pq.text) && !/cancel/i.test(pq.text));
-  const all = Object.keys(T.TEMPLATES).map((k) => T.render(k, { firstName: 'Sam', plan: 'starter', kind: 'create', action: 'research', verifyUrl: 'https://orivenai.com/app?verify_token=abc' }, Object.assign({ postalAddress: 'OrivenAI B.V. · Street 1, Town' }, CTX)));
+  const all = Object.keys(T.TEMPLATES).map((k) => T.render(k, { firstName: 'Sam', plan: 'starter', kind: 'create', action: 'research', verifyUrl: 'https://joincamo.com/app?verify_token=abc' }, Object.assign({ postalAddress: 'Oriven · Street 1, Town' }, CTX)));
   check('every email: mobile layout, preheader, postal address in HTML and text', all.every((o) => /max-width:620px/.test(o.html) && /display:none;max-height:0/.test(o.html) && o.html.includes('Street 1, Town') && o.text.includes('Street 1, Town')));
   check('marketing plain-text versions carry the unsubscribe link too', all.filter((o) => o.category === 'marketing').every((o) => o.text.includes('Unsubscribe: https://x/u')));
   check('service emails carry no unsubscribe link (they are not promotion)', all.filter((o) => o.category === 'service').every((o) => !/x\/u/.test(o.html + o.text)));
@@ -85,7 +85,7 @@ const P = (id, created, extra) => Object.assign({ id, email: id + '@example.inva
   check('one lime primary button per email at most', all.every((o) => (o.html.match(/class="btn"/g) || []).length <= 1));
 
   log('\nC. Triggers (live mode against the mocked Resend — nothing leaves this process)');
-  process.env.EMAIL_MODE = 'live'; process.env.RESEND_API_KEY = 're_test_mock'; process.env.EMAIL_FROM = 'OrivenAI <hello@mail.orivenai.com>';
+  process.env.EMAIL_MODE = 'live'; process.env.RESEND_API_KEY = 're_test_mock'; process.env.EMAIL_FROM = 'CAMO <support@joincamo.com>';
   H.rows('profiles').length = 0; H.rows('email_sends').length = 0;
   H.rows('profiles').push(
     P(uid(2), ago(0.2)),                                                              // welcome

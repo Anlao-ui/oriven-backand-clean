@@ -5,7 +5,7 @@
 //
 //   · all five plans: the plan's verified Price, one-time payment mode, the
 //     Stripe URL returned unchanged
-//   · success/cancel URLs: the app (https://orivenai.com/app in production),
+//   · success/cancel URLs: the app (https://joincamo.com/app in production),
 //     never the API host (RENDER_EXTERNAL_URL), {CHECKOUT_SESSION_ID} kept
 //   · STRIPE_PRICE_SEMI_ANNUAL_<MODE> accepted for Semi-Annual
 //   · refusals carry a clear message + code; nothing opens without a URL
@@ -63,17 +63,17 @@ H.STRIPE['checkout.sessions.expire'] = async (id) => ({ id });
   const env0 = { FRONTEND_URL: process.env.FRONTEND_URL, RENDER: process.env.RENDER, RENDER_EXTERNAL_URL: process.env.RENDER_EXTERNAL_URL, NODE_ENV: process.env.NODE_ENV };
   const U = (e) => purchases.checkoutReturnUrls(e);
   const prod = U({ RENDER: 'true', RENDER_EXTERNAL_URL: 'https://oriven-backand-clean.onrender.com' });
-  check('B1. on Render without FRONTEND_URL: https://orivenai.com/app (never the API host)', prod.successUrl === 'https://orivenai.com/app?success=true&session_id={CHECKOUT_SESSION_ID}' && prod.cancelUrl === 'https://orivenai.com/app?canceled=true', prod);
-  const set = U({ FRONTEND_URL: 'https://orivenai.com/', RENDER: 'true' });
-  check('B2. FRONTEND_URL=https://orivenai.com/ (trailing slash) → https://orivenai.com/app…', set.successUrl === 'https://orivenai.com/app?success=true&session_id={CHECKOUT_SESSION_ID}', set);
-  const bad = U({ FRONTEND_URL: 'http://orivenai.com', NODE_ENV: 'production' });
-  check('B3. a non-https FRONTEND_URL in production is not used → https://orivenai.com', bad.successUrl.startsWith('https://orivenai.com/app?'), bad);
+  check('B1. on Render without FRONTEND_URL: https://joincamo.com/app (never the API host)', prod.successUrl === 'https://joincamo.com/app?success=true&session_id={CHECKOUT_SESSION_ID}' && prod.cancelUrl === 'https://joincamo.com/app?canceled=true', prod);
+  const set = U({ FRONTEND_URL: 'https://joincamo.com/', RENDER: 'true' });
+  check('B2. FRONTEND_URL=https://joincamo.com/ (trailing slash) → https://joincamo.com/app…', set.successUrl === 'https://joincamo.com/app?success=true&session_id={CHECKOUT_SESSION_ID}', set);
+  const bad = U({ FRONTEND_URL: 'http://joincamo.com', NODE_ENV: 'production' });
+  check('B3. a non-https FRONTEND_URL in production is not used → https://joincamo.com', bad.successUrl.startsWith('https://joincamo.com/app?'), bad);
   check('B4. local development: http://localhost:5500', U({}).successUrl.startsWith('http://localhost:5500/app?'), U({}));
   Object.assign(process.env, { RENDER: 'true', RENDER_EXTERNAL_URL: 'https://oriven-backand-clean.onrender.com' }); delete process.env.FRONTEND_URL;
   let n = CREATED.length;
   let r = await call('POST', '/api/create-checkout-session', user(), { plan: 'annual' });
-  check('B5. the route itself (Render, FRONTEND_URL unset): success_url https://orivenai.com/app?success=true&session_id={CHECKOUT_SESSION_ID}',
-    r.status === 200 && CREATED[n] && CREATED[n].params.success_url === 'https://orivenai.com/app?success=true&session_id={CHECKOUT_SESSION_ID}' && CREATED[n].params.cancel_url === 'https://orivenai.com/app?canceled=true', CREATED[n] && CREATED[n].params.success_url);
+  check('B5. the route itself (Render, FRONTEND_URL unset): success_url https://joincamo.com/app?success=true&session_id={CHECKOUT_SESSION_ID}',
+    r.status === 200 && CREATED[n] && CREATED[n].params.success_url === 'https://joincamo.com/app?success=true&session_id={CHECKOUT_SESSION_ID}' && CREATED[n].params.cancel_url === 'https://joincamo.com/app?canceled=true', CREATED[n] && CREATED[n].params.success_url);
   for (const k of Object.keys(env0)) { if (env0[k] === undefined) delete process.env[k]; else process.env[k] = env0[k]; }
 
   // ── C. Refusals ────────────────────────────────────────────────

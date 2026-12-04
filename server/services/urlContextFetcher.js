@@ -155,7 +155,7 @@ function fetchPinned(targetUrl, pinnedAddress, pinnedFamily) {
       path: targetUrl.pathname + targetUrl.search,
       method: 'GET',
       headers: {
-        'User-Agent': 'Mozilla/5.0 (compatible; OrivenResearchBot/1.0; +https://oriven.ai)',
+        'User-Agent': 'Mozilla/5.0 (compatible; CAMOResearchBot/1.0; +https://joincamo.com)',
         Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1',
       },
       timeout: FETCH_TIMEOUT_MS,

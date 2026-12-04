@@ -251,7 +251,7 @@ module.exports = function registerPublishRoutes(app, d) {
     const id = platform === 'meta' ? a.accountId : platform === 'google' ? a.customerId : platform === 'tiktok' ? a.advertiserId : a.adAccountId;
     return { id: id ? String(id) : null, name: a.accountName ? String(a.accountName) : null };
   }
-  // Success bookkeeping: durable ledger + OrivenAI's campaign row. Never
+  // Success bookkeeping: durable ledger + CAMO's campaign row. Never
   // throws — the platform already created the campaign, so a bookkeeping
   // error must not trigger a rollback.
   async function succeed(prep, platform, out) {
@@ -781,7 +781,7 @@ module.exports = function registerPublishRoutes(app, d) {
     const buf = Buffer.from(await r.arrayBuffer());
     const isMov = ct === 'video/quicktime' || /\.mov(\?|$)/i.test(url);
     if (ct && !/^video\/(mp4|quicktime)$/.test(ct) && !/octet-stream/.test(ct)) throw Object.assign(new Error('Snapchat accepts MP4 or MOV videos (this file is "' + ct + '").'), { status: 422 });
-    return { buffer: buf, contentType: isMov ? 'video/quicktime' : 'video/mp4', fileName: isMov ? 'orivenai-video.mov' : 'orivenai-video.mp4' };
+    return { buffer: buf, contentType: isMov ? 'video/quicktime' : 'video/mp4', fileName: isMov ? 'camo-video.mov' : 'camo-video.mp4' };
   }
   app.post('/api/publish/snapchat', d.requireSubOrFreeStrict, async (req, res) => {
     let prep = null;
@@ -858,7 +858,7 @@ module.exports = function registerPublishRoutes(app, d) {
   // POST /api/publish/:platform/status — what happened to this campaign's
   // publish. Read-only towards the platform: it never creates anything.
   //   { campId }                       → the recorded state; for an
-  //     unconfirmed one, OrivenAI looks for the campaign on the platform by
+  //     unconfirmed one, CAMO looks for the campaign on the platform by
   //     its exact name, created after the attempt started.
   //   { campId, confirmNotCreated:true } → the user checked the ad account
   //     themselves; the attempt is closed so publishing is allowed again.

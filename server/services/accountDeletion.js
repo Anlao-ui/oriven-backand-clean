@@ -1,4 +1,4 @@
-// ── Account deletion: the one supported way to delete an OrivenAI account ──
+// ── Account deletion: the one supported way to delete a CAMO account ──
 //
 // Used by POST /api/account/delete (the user, from Settings), the unverified-
 // account cleanup job and scripts/delete-account.js (operators). Deleting a

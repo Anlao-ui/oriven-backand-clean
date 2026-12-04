@@ -2,7 +2,7 @@
 
 ## The rule
 
-An OrivenAI account is two things:
+An CAMO account is two things:
 
 - **the sign-in account** — the Supabase Auth user in `auth.users` (email, password, sessions);
 - **the application data** — `public.profiles` and everything that references it (business details, campaigns, files, automations, onboarding, purchases, the credit ledger, …).

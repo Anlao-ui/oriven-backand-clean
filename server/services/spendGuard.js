@@ -134,7 +134,7 @@ function recordCall({ userId, model, usage, success }) {
 }
 
 let _accountAlertAt = 0;
-// Provider says OrivenAI's own account can't serve requests (balance,
+// Provider says CAMO's own account can't serve requests (balance,
 // quota, key). Logged loudly at most every 10 minutes.
 function providerAccountProblem(detail) {
   const now = Date.now();

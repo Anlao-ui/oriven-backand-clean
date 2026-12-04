@@ -13,8 +13,8 @@
 const { boot, reporter } = require('./helpers/mockServer');
 const ADMIN = '00000000-0000-4000-8000-0000000002aa';
 const H = boot({ port: 5620, env: {
-  ADMIN_USER_IDS: ADMIN, EMAIL_MODE: 'live', RESEND_API_KEY: 're_test_mock', EMAIL_FROM: 'OrivenAI <hello@mail.orivenai.com>',
-  EMAIL_UNSUBSCRIBE_SECRET: 'unsub-test-secret', FRONTEND_URL: 'https://orivenai.com',
+  ADMIN_USER_IDS: ADMIN, EMAIL_MODE: 'live', RESEND_API_KEY: 're_test_mock', EMAIL_FROM: 'CAMO <support@joincamo.com>',
+  EMAIL_UNSUBSCRIBE_SECRET: 'unsub-test-secret', FRONTEND_URL: 'https://joincamo.com',
 } });
 const { check, log, done } = reporter();
 

@@ -218,7 +218,7 @@ function setHooks(hooks) { _hooks = hooks || {}; }
 //   provider_server_error     5xx
 //   provider_rejected_request other 4xx (bad request, unknown model, …)
 //   timeout / network         no HTTP answer
-//   queue_full / spend_limit  refused inside OrivenAI before anything was sent
+//   queue_full / spend_limit  refused inside CAMO before anything was sent
 function classifyError(err) {
   if (!err) return { category: 'unknown', status: null };
   const status = typeof err.status === 'number' ? err.status : null;
@@ -333,7 +333,7 @@ async function _request(method, path, body, timeoutMs) {
 
 // ── Friendly error mapping ────────────────────────────────────
 
-// OrivenAI's OWN provider account can't serve the request (no balance,
+// CAMO's OWN provider account can't serve the request (no balance,
 // plan/quota exhausted, or its key rejected). Never the end user's fault,
 // so server.js treats it like any other provider-unavailable condition
 // (refund what was reserved + a clear "temporarily unavailable" message)

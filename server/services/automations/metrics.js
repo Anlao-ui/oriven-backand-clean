@@ -31,10 +31,10 @@ const METRICS = {
   status:      { kind: 'status', label: 'Campaign status' },
 };
 
-// What each platform's reporting (as integrated in OrivenAI) provides.
+// What each platform's reporting (as integrated in CAMO) provides.
 // ROAS needs a conversion VALUE: Google (conversions_value), Meta
 // (action_values for purchases) and Pinterest (checkout value) report one;
-// the TikTok report OrivenAI reads has no value column, so no ROAS there.
+// the TikTok report CAMO reads has no value column, so no ROAS there.
 const PLATFORM_METRICS = {
   google:    ['spend', 'impressions', 'clicks', 'conversions', 'ctr', 'cpc', 'cpa', 'roas', 'status'],
   meta:      ['spend', 'impressions', 'clicks', 'conversions', 'ctr', 'cpc', 'cpa', 'roas', 'status'],

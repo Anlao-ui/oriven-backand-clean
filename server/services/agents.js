@@ -1,4 +1,4 @@
-// ── The six OrivenAI assistants: one definition for the whole backend ──
+// ── The six CAMO assistants: one definition for the whole backend ──
 //
 // Source: the public landing page (oriven-frontend index.html #agents, colours
 // in css/landing.css). Names, specialisations, tone, the imagined backstory,
@@ -177,7 +177,7 @@ async function chooseAgent(db, userId, id) {
   return assignAgent(db, userId, id);
 }
 
-// ── What the assistant knows about OrivenAI (server-side prompt text) ──
+// ── What the assistant knows about CAMO (server-side prompt text) ──
 // Credit costs come from services/pricing.js, the same numbers the server charges.
 function platformGuide(costs) {
   const c = costs || {};

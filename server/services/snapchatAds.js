@@ -11,7 +11,7 @@
 //   • token      POST https://accounts.snapchat.com/login/oauth2/access_token
 //                     form fields; grant_type authorization_code | refresh_token
 //   • scope      snapchat-marketing-api ("read and write to the Snapchat
-//                marketing APIs") — the only scope OrivenAI requests
+//                marketing APIs") — the only scope CAMO requests
 //   • access token valid 3600 s; the refresh token does not expire but stops
 //     working when the user's access is removed. Whether a refresh returns a
 //     new refresh token is not documented, so whatever the latest response
@@ -36,9 +36,9 @@ const MICRO = 1e6;
 const LIMITS = { HEADLINE: 34, BRAND: 32, NAME: 375, MIN_DAILY: 5, IMAGE_BYTES: 5 * 1024 * 1024, VIDEO_BYTES: 32 * 1024 * 1024, W: 1080, H: 1920, MIN_AGE_MAX: 35, MAX_AGE_CAP: 55 };
 // call_to_action values Snap allows for WEB_VIEW creatives (CTA mapping table).
 const WEB_VIEW_CTAS = ['APPLY_NOW', 'MORE', 'ORDER_NOW', 'PLAY', 'READ', 'SHOP_NOW', 'SHOW', 'SIGN_UP', 'VIEW', 'WATCH', 'DONATE', 'DOWNLOAD', 'RESPOND', 'BUY_TICKETS', 'SHOWTIMES', 'BOOK_NOW', 'GET_NOW', 'LISTEN', 'TRY', 'VOTE', 'VIEW_MENU', 'PRE_REGISTER', 'PLAY_GAME', 'EXPLORE_MORE', 'REQUEST_QUOTE'];
-// OrivenAI goal → Snap objective_v2_type + ad squad optimization goal.
+// CAMO goal → Snap objective_v2_type + ad squad optimization goal.
 // Sales and Leads optimise for Snap Pixel events (PIXEL_PURCHASE /
-// PIXEL_SIGNUP), which need a pixel OrivenAI can't select yet — those goals
+// PIXEL_SIGNUP), which need a pixel CAMO can't select yet — those goals
 // are refused at validation, never published with a different meaning.
 const GOAL_CONFIG = {
   Traffic: { objective: 'TRAFFIC', optimization: 'SWIPES' },
@@ -342,7 +342,7 @@ async function topSnapImage(buf) {
 async function uploadMedia(token, adAccountId, { type, name, buffer, fileName, contentType }, opts) {
   opts = opts || {};
   if (type === 'VIDEO' && buffer.length > LIMITS.VIDEO_BYTES) throw new SnapError('The video is larger than 32 MB, Snapchat’s limit for a direct upload. Use a shorter or smaller video.', 422, { code: 'MEDIA_TOO_LARGE' });
-  const media = created(await request(token, 'POST', '/adaccounts/' + encodeURIComponent(adAccountId) + '/media', { media: [{ name: String(name || 'OrivenAI media').slice(0, LIMITS.NAME), type, ad_account_id: String(adAccountId) }] }, opts), 'media', 'media');
+  const media = created(await request(token, 'POST', '/adaccounts/' + encodeURIComponent(adAccountId) + '/media', { media: [{ name: String(name || 'CAMO media').slice(0, LIMITS.NAME), type, ad_account_id: String(adAccountId) }] }, opts), 'media', 'media');
   const form = new FormData();
   form.append('file', new Blob([buffer], { type: contentType }), fileName);
   const up = await request(token, 'POST', '/media/' + encodeURIComponent(media.id) + '/upload', undefined, Object.assign({}, opts, { form }));

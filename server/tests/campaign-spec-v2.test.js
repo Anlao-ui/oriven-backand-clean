@@ -51,7 +51,7 @@ console.log('\nB. Several ad groups and ads with their own content');
   const many = S.buildSpec(pkgOf('meta', { imageUrl: IMG(1) }, [{ name: 'Big', ads: Array.from({ length: 51 }, (_, i) => ({ headline: 'H' + i, primaryText: 'P', imageUrl: IMG(1) })) }]), 'meta', ctx);
   check('B6. Meta limit: 51 ads in one ad set → error with Meta’s 50-ad limit', errors(many).some((e) => e.code === 'structure_ads' && /50 ads/.test(e.message)));
   const tooMany = S.buildSpec(pkgOf('meta', { imageUrl: IMG(1) }, Array.from({ length: 21 }, (_, i) => ({ name: 'G' + i, ads: [{ headline: 'H', primaryText: 'P', imageUrl: IMG(1) }] }))), 'meta', ctx);
-  check('B7. OrivenAI limit: 21 ad sets → error that says it is OrivenAI’s limit (separate requests)', errors(tooMany).some((e) => e.code === 'structure_groups' && /at most 20/.test(e.message)));
+  check('B7. CAMO limit: 21 ad sets → error that says it is CAMO’s limit (separate requests)', errors(tooMany).some((e) => e.code === 'structure_groups' && /at most 20/.test(e.message)));
   const gs = S.buildSpec(pkgOf('google', { campaignType: 'SEARCH', headlines: ['A', 'B', 'C'], descriptions: ['D one', 'D two'] }, [
     { name: 'Soy', keywords: [{ text: 'soy candles', matchType: 'EXACT' }], ads: [{ headlines: ['Soy 1', 'Soy 2', 'Soy 3'], descriptions: ['Soy d1', 'Soy d2'] }, { headlines: ['Soy 4', 'Soy 5', 'Soy 6'], descriptions: ['Soy d3', 'Soy d4'] }] },
     { name: 'Gifts', keywords: ['candle gift'], ads: [{ headlines: ['Gift 1', 'Gift 2', 'Gift 3'], descriptions: ['Gift d1', 'Gift d2'] }] },

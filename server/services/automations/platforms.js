@@ -11,7 +11,7 @@
 //                          reason, shared } }
 //
 //   budget.scope: 'campaign' (campaign daily budget)
-//                 'adset'   (Meta ad sets — how OrivenAI Launch publishes)
+//                 'adset'   (Meta ad sets — how CAMO Launch publishes)
 //                 'adgroup' (TikTok / Pinterest ad groups, Snapchat ad squads)
 //                 'shared'  (Google shared budget — not editable here)
 //                 'lifetime' | 'none' (not editable by a daily-% rule)

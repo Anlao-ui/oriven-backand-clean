@@ -1,5 +1,5 @@
 // ════════════════════════════════════════════════════════════════
-// OrivenAI pricing: the ONE backend source for plans, prices, access
+// CAMO pricing: the ONE backend source for plans, prices, access
 // periods, credit allowances, instalments and the credit cost of every
 // paid action.
 //

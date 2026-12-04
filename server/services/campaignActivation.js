@@ -1,16 +1,16 @@
 // ════════════════════════════════════════════════════════════════════
-// Activating a campaign OrivenAI published (Meta, TikTok, Pinterest, Snapchat).
+// Activating a campaign CAMO published (Meta, TikTok, Pinterest, Snapchat).
 //
 // Publishing creates every object paused — the campaign, its ad sets / ad
 // groups and its ads (services/campaignSpec.js). Enabling only the campaign
 // leaves the ad sets and ads paused, so nothing delivers while the campaign
-// looks "on". Activation therefore works on the objects OrivenAI created:
+// looks "on". Activation therefore works on the objects CAMO created:
 //
 //   1. scope      — only children listed UNDER the campaign (the route has
 //                   verified the campaign belongs to the user's connected ad
 //                   account), and only the ids the publish recorded for that
 //                   campaign (publish ledger, else the campaigns row). With no
-//                   record, no child is touched: OrivenAI can't prove it
+//                   record, no child is touched: CAMO can't prove it
 //                   created them. A record made in another ad account is
 //                   refused.
 //   2. first time — only on the first activation (the user's explicit
@@ -67,7 +67,7 @@ async function recordedChildren(db, userId, platform, campaignId) {
     const { data, error } = await db.from('campaigns').select('id, source, external_ad_set_ids, external_ad_ids, external_account_id, package')
       .eq('user_id', userId).eq('external_campaign_id', cid).limit(1);
     const row = !error && data && data[0];
-    // Only a campaign OrivenAI generated: imported / manual rows describe
+    // Only a campaign CAMO generated: imported / manual rows describe
     // objects someone else created.
     const ours = row && (!row.source || row.source === 'oriven_generated');
     if (ours && (Array.isArray(row.external_ad_set_ids) || Array.isArray(row.external_ad_ids))) {
@@ -128,7 +128,7 @@ async function activate({ platform, userId, campaignId, accountId, firstActivati
         };
         targets = { adSets: pick(before.sets, recorded.adSetIds, 'adSets'), ads: pick(before.ads, recorded.adIds, 'ads') };
       }
-      // Paused children OrivenAI didn't create (or can't prove it did) stay as they are.
+      // Paused children CAMO didn't create (or can't prove it did) stay as they are.
       report.preservedPaused.adSets = before.sets.filter((r) => isPaused(r) && targets.adSets.indexOf(String(r.id)) === -1).length;
       report.preservedPaused.ads = before.ads.filter((r) => isPaused(r) && targets.ads.indexOf(String(r.id)) === -1).length;
       // Ads first, then ad sets: an ad set switched on with its ads still
@@ -292,7 +292,7 @@ async function run({ platform, user, campaignId, firstActivationHint, db, deps, 
   return report;
 }
 
-// Error answer for pause/resume. A provider's expired login is not an OrivenAI
+// Error answer for pause/resume. A provider's expired login is not a CAMO
 // session problem; activation failures carry the report (what changed, what
 // stays paused) and say plainly that nothing spends.
 function actionError(err, platformLabel, userMessage) {

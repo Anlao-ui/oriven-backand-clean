@@ -8,7 +8,7 @@
 // ════════════════════════════════════════════════════════════════
 const { boot, reporter } = require('./helpers/mockServer');
 const ADMIN = '00000000-0000-4000-8000-0000000004aa';
-const H = boot({ port: 5640, env: { ADMIN_USER_IDS: ADMIN, EMAIL_UNSUBSCRIBE_SECRET: 'unsub-test-secret', PUBLIC_API_URL: 'http://127.0.0.1:5640', FRONTEND_URL: 'https://orivenai.com' } });
+const H = boot({ port: 5640, env: { ADMIN_USER_IDS: ADMIN, EMAIL_UNSUBSCRIBE_SECRET: 'unsub-test-secret', PUBLIC_API_URL: 'http://127.0.0.1:5640', FRONTEND_URL: 'https://joincamo.com' } });
 const { check, log, done } = reporter();
 
 (async () => {

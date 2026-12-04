@@ -1,5 +1,5 @@
 // ════════════════════════════════════════════════════════════════
-// Progress facts — what the user has really done in OrivenAI, counted per
+// Progress facts — what the user has really done in CAMO, counted per
 // verification key of services/planCatalog.js. Progress marks a verified
 // task done only from these (never because a page was opened):
 //   integration:            an ad account is connected (ever)
@@ -9,7 +9,7 @@
 //                             copy, image, video, variations (Creative
 //                             Testing sets), picked (chosen variations),
 //                             comparison (saved campaign comparisons)
-//   campaigns:built         campaigns built in OrivenAI since the plan began
+//   campaigns:built         campaigns built in CAMO since the plan began
 //   campaigns:published     ... that an ad platform confirmed (published/active)
 //   automations:            automation rules created since the plan began
 // Read-only. A table that doesn't exist (or a failed read) counts as 0 —
@@ -61,7 +61,7 @@ async function collect(db, userId, sinceIso) {
     if (c) add('assets:' + c);
   });
   campaigns.forEach((c) => {
-    if (c.source === 'platform_imported') return; // built elsewhere, not in OrivenAI
+    if (c.source === 'platform_imported') return; // built elsewhere, not in CAMO
     add('campaigns:built');
     if (c.status === 'published' || c.status === 'active') add('campaigns:published');
   });

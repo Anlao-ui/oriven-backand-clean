@@ -5,7 +5,7 @@
 // RUN: node tests/verification-email.test.js   (from server/)
 // ════════════════════════════════════════════════════════════════
 const { boot, reporter } = require('./helpers/mockServer');
-const H = boot({ port: 5612, env: { SMTP_USER: 'mailer@example.invalid', SMTP_PASS: 'x', EMAIL_UNSUBSCRIBE_SECRET: 'unsub-test-secret', FRONTEND_URL: 'https://orivenai.com', SIGNUP_LIMIT_PER_IP_HOUR: '200' } });
+const H = boot({ port: 5612, env: { SMTP_USER: 'mailer@example.invalid', SMTP_PASS: 'x', EMAIL_UNSUBSCRIBE_SECRET: 'unsub-test-secret', FRONTEND_URL: 'https://joincamo.com', SIGNUP_LIMIT_PER_IP_HOUR: '200' } });
 const { check, log, done } = reporter();
 
 const resend = { sent: [], fail: [] };
@@ -24,7 +24,7 @@ const signup = (email) => H.call('POST', '/api/signup', null, { firstName: 'Sam'
 const userId = (email) => (H.AUTH.users.find((u) => u.email === email) || {}).id;
 const sends = (id) => H.rows('email_sends').filter((r) => r.user_id === id);
 const verifyRows = (id) => sends(id).filter((r) => r.template === 'verify_email');
-const LIVE = { EMAIL_MODE: 'live', RESEND_API_KEY: 're_test_mock', EMAIL_FROM: 'OrivenAI <hello@mail.orivenai.com>' };
+const LIVE = { EMAIL_MODE: 'live', RESEND_API_KEY: 're_test_mock', EMAIL_FROM: 'CAMO <support@joincamo.com>' };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 (async () => {

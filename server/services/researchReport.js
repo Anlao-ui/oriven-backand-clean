@@ -15,7 +15,7 @@
 //
 // Evidence labels (item.basis):
 //   source_checked — the model quoted a passage AND that exact passage was
-//                    found in the text of the page OrivenAI actually fetched
+//                    found in the text of the page CAMO actually fetched
 //                    for this research. The quote is stored and shown.
 //   source_cited   — cites a source that was retrieved for this research,
 //                    but no quoted passage could be found in fetched text

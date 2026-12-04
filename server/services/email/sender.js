@@ -9,8 +9,8 @@
 //   live — real delivery (requires explicit approval)
 // EMAIL_TEST_ALLOWLIST  comma/space separated addresses (your own test accounts)
 // RESEND_API_KEY        server-side only (Render env), never logged
-// EMAIL_FROM            e.g. "OrivenAI <hello@mail.orivenai.com>" (verified domain)
-// EMAIL_REPLY_TO        optional, e.g. contact@orivenai.com
+// EMAIL_FROM            e.g. "CAMO <support@joincamo.com>" (verified domain)
+// EMAIL_REPLY_TO        optional, e.g. support@joincamo.com
 //
 // Sends: POST https://api.resend.com/emails with an Idempotency-Key (Resend
 // keeps keys for 24h), so a retried send can't deliver twice. Retries on

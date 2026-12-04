@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════
-// Deletes ONE OrivenAI account the supported way — the same steps as
+// Deletes ONE CAMO account the supported way — the same steps as
 // Settings → Delete account (services/accountDeletion.js): cancel a legacy
 // Stripe subscription, remove the user's files, delete/anonymise the data
 // (delete_account_data), release the email and soft-delete the sign-in

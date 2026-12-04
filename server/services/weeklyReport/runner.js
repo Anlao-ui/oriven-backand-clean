@@ -47,7 +47,7 @@ function createRunner({ db, sender, templates, lifecycle, collect, aiCall, appUr
   const scope = () => sender.scope();
   const ledgerKey = (week) => (scope() === 'test' ? 'test:' : '') + 'weekly_report:' + week;
   const short = (id) => String(id).slice(0, 8);
-  const app = () => (typeof appUrl === 'function' ? appUrl() : appUrl) || 'https://orivenai.com/app';
+  const app = () => (typeof appUrl === 'function' ? appUrl() : appUrl) || 'https://joincamo.com/app';
   const api = () => (typeof apiUrl === 'function' ? apiUrl() : apiUrl) || 'https://oriven-backand-clean.onrender.com';
 
   // Signed one-click "turn off weekly reports" link (same per-user HMAC as

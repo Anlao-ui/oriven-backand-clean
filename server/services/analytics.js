@@ -1,7 +1,7 @@
 // ── First-party analytics: attribution, site page views, owner dashboard ──
 //
 // Privacy model (see docs/migrations/2026-10-analytics.sql and the privacy
-// policy on orivenai.com):
+// policy on joincamo.com):
 //   • Site page views are stored WITHOUT cookies, IP addresses or user ids:
 //     path, a coarse traffic channel, UTM values, the referrer's host only,
 //     and a visitor hash that rotates every UTC day (SHA-256 of a secret salt
@@ -39,7 +39,7 @@ function cleanPath(v) {
   const p = v.split(/[?#]/)[0].replace(/[^A-Za-z0-9/_.\-]/g, '').slice(0, 200);
   return p || '/';
 }
-const OWN_HOSTS = /(^|\.)orivenai\.com$|(^|\.)oriven\.netlify\.app$|^localhost$/;
+const OWN_HOSTS = /(^|\.)joincamo\.com$|(^|\.)trycamo\.netlify\.app$|(^|\.)orivenai\.com$|(^|\.)oriven\.netlify\.app$|^localhost$/;
 
 // ── Channel classification (server-side, from sanitized values only) ──
 const PAID_MEDIUM = /^(cpc|ppc|paid|paidsearch|paid_search|paid-search|paidsocial|paid_social|paid-social|display|cpm|cpv|retargeting|ads?)$/;

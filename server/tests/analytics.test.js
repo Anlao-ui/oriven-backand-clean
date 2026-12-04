@@ -30,14 +30,14 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     [{ source: 'facebook', medium: 'paid_social' }, 'meta_ads'], [{ source: 'newsletter', medium: 'email' }, 'email'],
     [{ referrer: 'https://chatgpt.com/' }, 'ai_assistant'], [{ referrer: 'https://www.bing.com/' }, 'other_search'],
     [{ referrer: 'https://t.co/x' }, 'social'], [{ referrer: 'https://someblog.example/post' }, 'referral'],
-    [{}, 'direct'], [{ referrer: 'https://orivenai.com/pricing' }, 'direct'], [{ source: 'partner_x' }, 'campaign'],
+    [{}, 'direct'], [{ referrer: 'https://joincamo.com/pricing' }, 'direct'], [{ source: 'partner_x' }, 'campaign'],
   ];
   const wrong = cases.filter(([a, want]) => ch(a) !== want).map(([a, want]) => [a, want, ch(a)]);
   check('17 traffic sources classified correctly', wrong.length === 0, wrong);
   const s = A.sanitizeAttribution({ source: '<script>alert(1)</script>' + 'x'.repeat(300), medium: 'CPC', campaign: 'Spring Sale 2026!!', referrer: 'javascript:alert(1)', landing: '/pricing?email=a@b.c#x', firstSeen: '2000-01-01' });
   check('values sanitized: tags stripped, lower-case, length-limited, query strings and emails dropped', !/[<>()]/.test(s.acq_source) && s.acq_source.length <= 80 && s.acq_medium === 'cpc' && s.acq_campaign === 'spring_sale_2026' && s.acq_referrer_host === null && s.acq_landing_path === '/pricing' && s.acq_first_seen_at === null, s);
   check('referrer stored as host only (no path, query or full URL)', A.sanitizeAttribution({ referrer: 'https://www.linkedin.com/in/someone?trk=abc' }).acq_referrer_host === 'linkedin.com');
-  check('own site as referrer is not a referral', A.sanitizeAttribution({ referrer: 'https://www.orivenai.com/learn/' }).acq_referrer_host === null);
+  check('own site as referrer is not a referral', A.sanitizeAttribution({ referrer: 'https://joincamo.com/learn/' }).acq_referrer_host === null);
 
   log('\nB. Cookieless page views (POST /api/t)');
   let r = await beacon({ p: '/learn/what-is-ppc-automation/?utm_source=x', r: 'https://www.google.com/', k: 'pageview' }, ip(1));
@@ -45,7 +45,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   let pv = H.rows('site_pageviews');
   check('page view stored: path without query, google_organic, entry', r.status === 204 && pv.length === 1 && pv[0].path === '/learn/what-is-ppc-automation/' && pv[0].channel === 'google_organic' && pv[0].entry === true, pv);
   check('no IP address, user agent, cookie or user id stored', !JSON.stringify(pv).includes('203.0.113') && !/Mozilla|Chrome/.test(JSON.stringify(pv)) && !('user_id' in pv[0]) && /^[a-f0-9]{16}$/.test(pv[0].visitor_hash), pv[0]);
-  await beacon({ p: '/pricing', r: 'https://orivenai.com/learn/', k: 'pageview' }, ip(1)); await wait(40);
+  await beacon({ p: '/pricing', r: 'https://joincamo.com/learn/', k: 'pageview' }, ip(1)); await wait(40);
   pv = H.rows('site_pageviews');
   check('internal navigation: not an entry, same daily visitor hash', pv[1].entry === false && pv[1].visitor_hash === pv[0].visitor_hash && pv[1].channel === 'direct');
   check('visitor hash rotates every day (no cross-day tracking)', A.visitorDayHash('203.0.113.1', 'ua', Date.parse('2026-10-10T10:00:00Z')) !== A.visitorDayHash('203.0.113.1', 'ua', Date.parse('2026-10-11T10:00:00Z')));

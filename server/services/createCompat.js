@@ -1,7 +1,7 @@
 /* ════════════════════════════════════════════════════════════════
    Create compatibility schema — the ONE source of truth for which
    platform × campaign type × goal × creative format combinations
-   OrivenAI can actually generate AND publish.
+   CAMO can actually generate AND publish.
 
    This exact file is loaded by the backend (require) and by the browser
    (<script src="/js/createCompat.js">, exposed as window.OrivenCreateCompat).
@@ -112,7 +112,7 @@
     },
     // Snap Ads: full-screen vertical (9:16) image or video with a swipe-up to
     // the website. Sales and Leads optimise for Snap Pixel events, which
-    // OrivenAI can't select yet — not offered rather than published as
+    // CAMO can't select yet — not offered rather than published as
     // something else.
     snapchat: {
       label: 'Snapchat Ads', sub: 'Full-screen vertical Snap Ads',

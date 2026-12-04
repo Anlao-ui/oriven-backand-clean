@@ -5,7 +5,7 @@
 // The REAL server.js (routes, engine, scheduler, credit system, email
 // sender) runs against an in-memory Supabase and stateful fake Google Ads,
 // Meta, TikTok, Pinterest and Resend APIs that record every write. This is
-// mock verification of OrivenAI's own logic — it is NOT live verification
+// mock verification of CAMO's own logic — it is NOT live verification
 // of any ad platform.
 //
 // RUN: node tests/automations.test.js   (from server/)
@@ -21,7 +21,7 @@ const BASE = `http://127.0.0.1:${PORT}`;
 for (const k of Object.keys(process.env)) if (/STRIPE|SUPABASE|AIML|OPENAI|ANTHROPIC|SMTP|GOOGLE|META|TIKTOK|PINTEREST|RENDER|ENABLE_BACKGROUND|AI_DAILY|AI_USER|PAID_/.test(k)) delete process.env[k];
 Object.assign(process.env, {
   PORT: String(PORT), STRIPE_SECRET_KEY: 'sk_test_mock_only', STRIPE_WEBHOOK_SECRET: 'whsec_mock_only',
-  SUPABASE_URL: 'http://127.0.0.1:1', SUPABASE_SERVICE_ROLE_KEY: 'mock', AIML_API_KEY: 'mock-not-a-key', FRONTEND_URL: 'http://localhost:8899', ORIVEN_TEST_HOOKS: '1', GOOGLE_ADS_DEVELOPER_TOKEN: 'mock-dev-token', EMAIL_MODE: 'live', RESEND_API_KEY: 'mock-resend', EMAIL_FROM: 'OrivenAI <test@example.invalid>', EMAIL_UNSUBSCRIBE_SECRET: 'mock-unsub-secret', PUBLIC_API_URL: 'http://127.0.0.1:5596',
+  SUPABASE_URL: 'http://127.0.0.1:1', SUPABASE_SERVICE_ROLE_KEY: 'mock', AIML_API_KEY: 'mock-not-a-key', FRONTEND_URL: 'http://localhost:8899', ORIVEN_TEST_HOOKS: '1', GOOGLE_ADS_DEVELOPER_TOKEN: 'mock-dev-token', EMAIL_MODE: 'live', RESEND_API_KEY: 'mock-resend', EMAIL_FROM: 'CAMO <test@example.invalid>', EMAIL_UNSUBSCRIBE_SECRET: 'mock-unsub-secret', PUBLIC_API_URL: 'http://127.0.0.1:5596',
 });
 
 // ── Block every outbound request except this test server ──
@@ -363,7 +363,7 @@ const DAY = 86400e3;
   check('zero conversions → CPA is NOT 0 (insufficient data / no ratio), never matches "CPA < 10"', AM.metricValue(zero, 'cpa', null, 'meta').ok === false && AM.metricValue(zero, 'cpa', { conversions: 0 }, 'meta').reason === 'undefined_ratio');
   check('Meta campaign without a conversion value → ROAS is NO DATA, never 0', AM.metricValue(Object.assign({}, zero, { metrics: Object.assign({}, zero.metrics, { conversions: 5 }) }), 'roas', null, 'meta').reason === 'no_data');
   check('ROAS from a real conversion value: 600 / 120 = 5', AM.metricValue({ metrics: { spend: 120, impressions: 1, clicks: 1, conversions: 10, conversionValue: 600 } }, 'roas', null, 'meta').value === 5);
-  check('TikTok has no ROAS in OrivenAI’s report → unavailable', AM.metricValue(zero, 'roas', null, 'tiktok').reason === 'unavailable');
+  check('TikTok has no ROAS in CAMO’s report → unavailable', AM.metricValue(zero, 'roas', null, 'tiktok').reason === 'unavailable');
   check('CTR needs 1,000 impressions by default; 0 impressions → no ratio', AM.metricValue({ metrics: { spend: 1, impressions: 500, clicks: 10, conversions: 0 } }, 'ctr').reason === 'insufficient_data' && AM.metricValue({ metrics: { spend: 0, impressions: 0, clicks: 0, conversions: 0 } }, 'ctr', { impressions: 0 }).reason === 'undefined_ratio');
   check('missing metrics object → no data', AM.metricValue({ status: 'active', metrics: null }, 'spend').reason === 'no_data');
   check('budget increase without a maximum → refused (no_max_budget)', AB.computeChange({ direction: 'increase', pct: 20, current: 20, currency: 'EUR', limits: {} }).reason === 'no_max_budget');
@@ -645,7 +645,7 @@ const DAY = 86400e3;
   say('\nG. TikTok and Pinterest');
   world();
   r = await create(R({ platform: 'tiktok', condition: { metric: 'roas', operator: '>', value: 2 } }));
-  check('TikTok ROAS isn’t offered (not in OrivenAI’s TikTok report) → refused with a reason', r.status === 422 && r.body.code === 'metric_unavailable');
+  check('TikTok ROAS isn’t offered (not in CAMO’s TikTok report) → refused with a reason', r.status === 422 && r.body.code === 'metric_unavailable');
   await create(R({ platform: 'tiktok', name: 'TT pause' }));
   await runRules();
   check('TikTok rules ARE evaluated now: spend 130 > 100 → /campaign/status/update/ DISABLE for 7001', W('tiktok').some((w) => w.path === '/campaign/status/update/' && w.body.operation_status === 'DISABLE' && w.body.campaign_ids[0] === '7001'), W('tiktok'));

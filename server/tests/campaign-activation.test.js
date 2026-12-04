@@ -1,7 +1,7 @@
 // ════════════════════════════════════════════════════════════════
 // Campaign activation (Launch → Activate) for Meta, TikTok and Pinterest.
 // Publishing creates the campaign, its ad sets / ad groups and its ads
-// paused; the first activation must switch on exactly the objects OrivenAI
+// paused; the first activation must switch on exactly the objects CAMO
 // created — ads, then ad sets, the campaign last — and report honestly what
 // is still paused.
 //
@@ -129,7 +129,7 @@ const mutations = (platform) => P.calls.filter((c) => c[0] === platform);
   H.TOKENS[TOK] = U;
   H.rows('profiles').push({ id: U.id, email: U.email, subscription_status: 'creator' });
 
-  log('\nA. Meta — first activation switches on exactly what OrivenAI created');
+  log('\nA. Meta — first activation switches on exactly what CAMO created');
   reset(); seedIntegrations();
   Object.assign(P.meta.sets, { 5001: 'PAUSED', 5002: 'PAUSED', 5099: 'PAUSED' });
   Object.assign(P.meta.ads, { 6001: 'PAUSED', 6002: 'PAUSED', 6099: 'PAUSED' });
@@ -138,8 +138,8 @@ const mutations = (platform) => P.calls.filter((c) => c[0] === platform);
   const order = mutations('meta').map((c) => c[1] + ':' + c[2]);
   check('200 ok, campaign ACTIVE', r.status === 200 && r.body.ok === true && P.meta.campaign['2001'] === 'ACTIVE', r.body);
   check('order: ads → ad sets → campaign last', JSON.stringify(order) === JSON.stringify(['ad:6001', 'ad:6002', 'adset:5001', 'adset:5002', 'campaign:2001']), order);
-  check('ad set 5099 / ad 6099 (not created by OrivenAI) stay paused', P.meta.sets['5099'] === 'PAUSED' && P.meta.ads['6099'] === 'PAUSED');
-  check('report: state active, verified, nothing of OrivenAI’s left paused, 1+1 preserved', r.body.activation.state === 'active' && r.body.activation.verified === true && r.body.activation.remainingPaused.ads.length === 0 && r.body.activation.preservedPaused.adSets === 1 && r.body.activation.preservedPaused.ads === 1, r.body.activation);
+  check('ad set 5099 / ad 6099 (not created by CAMO) stay paused', P.meta.sets['5099'] === 'PAUSED' && P.meta.ads['6099'] === 'PAUSED');
+  check('report: state active, verified, nothing of CAMO’s left paused, 1+1 preserved', r.body.activation.state === 'active' && r.body.activation.verified === true && r.body.activation.remainingPaused.ads.length === 0 && r.body.activation.preservedPaused.adSets === 1 && r.body.activation.preservedPaused.ads === 1, r.body.activation);
 
   log('\nB. Meta — resume after a pause keeps an ad set the advertiser paused');
   P.calls = []; P.meta.campaign['2001'] = 'PAUSED'; P.meta.sets['5002'] = 'PAUSED';
@@ -267,7 +267,7 @@ const mutations = (platform) => P.calls.filter((c) => c[0] === platform);
   log('\nM. After the first activation every activation is a resume');
   P.calls = []; P.meta.campaign['2001'] = 'PAUSED'; P.meta.campaignOn = false; P.meta.ads['6001'] = 'PAUSED'; // advertiser paused the ad by hand
   let res = await exec('meta', '2001', 'resume');
-  check('engine resume: only the campaign; the ad the advertiser paused stays paused → partial, named', JSON.stringify(mutations('meta').map((c) => c[1])) === '["campaign"]' && P.meta.ads['6001'] === 'PAUSED' && res.status === 'partial' && res.reason === 'activation_partial' && /3 of its ad sets and ads are still paused/.test(res.error) && res.next.activation.stillPaused === 3, res); // 6001 (paused by hand) + 5099/6099 (not OrivenAI's)
+  check('engine resume: only the campaign; the ad the advertiser paused stays paused → partial, named', JSON.stringify(mutations('meta').map((c) => c[1])) === '["campaign"]' && P.meta.ads['6001'] === 'PAUSED' && res.status === 'partial' && res.reason === 'activation_partial' && /3 of its ad sets and ads are still paused/.test(res.error) && res.next.activation.stillPaused === 3, res); // 6001 (paused by hand) + 5099/6099 (not CAMO's)
   P.calls = []; P.meta.campaign['2001'] = 'PAUSED';
   r = await activate('meta', '2001', true);
   check('Launch saying “first activation” can’t override the record: resume semantics, ad stays paused', r.status === 200 && P.meta.ads['6001'] === 'PAUSED' && r.body.activation.firstActivation === false, r.body.activation);

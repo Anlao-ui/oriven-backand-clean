@@ -9,7 +9,7 @@
 const { boot, reporter } = require('./helpers/mockServer');
 const SECRET = 'wr-secret-0123456789-0123456789-abcdef';
 const H = boot({ port: 5610, env: {
-  EMAIL_UNSUBSCRIBE_SECRET: 'unsub-test-secret', PUBLIC_API_URL: 'http://127.0.0.1:5610', FRONTEND_URL: 'https://orivenai.com',
+  EMAIL_UNSUBSCRIBE_SECRET: 'unsub-test-secret', PUBLIC_API_URL: 'http://127.0.0.1:5610', FRONTEND_URL: 'https://joincamo.com',
   WEEKLY_REPORTS_ENABLED: 'true', WEEKLY_REPORTS_SECRET: SECRET, ENABLE_BACKGROUND_JOBS: 'true',
 } });
 const { check, log, done } = reporter();
@@ -117,9 +117,9 @@ const { check, log, done } = reporter();
 
   // ── E. Email rendering ───────────────────────────────────────────
   log('\nE. Email rendering');
-  const ctx = { appUrl: 'https://orivenai.com/app' };
-  const em = T.render('weekly_report', { report: rep, insights: good, lang: 'en', campaignsUrl: 'https://orivenai.com/app?page=performance', offUrl: 'https://api/off?u=x&t=y' }, ctx);
-  check('subject', em.subject === 'Your Weekly OrivenAI Performance Report');
+  const ctx = { appUrl: 'https://joincamo.com/app' };
+  const em = T.render('weekly_report', { report: rep, insights: good, lang: 'en', campaignsUrl: 'https://joincamo.com/app?page=performance', offUrl: 'https://api/off?u=x&t=y' }, ctx);
+  check('subject', em.subject === 'Your Weekly CAMO Performance Report');
   check('service email with HTML and plain-text versions', em.category === 'service' && /<html lang="en"/.test(em.html) && em.text.length > 200);
   check('reporting period shown', /12 October/.test(em.html) && /18 October 2026/.test(em.html));
   check('money in each account’s own currency, never converted', em.html.includes('€150.50') && em.html.includes('US$50.00'), em.text.slice(0, 600));
@@ -134,14 +134,14 @@ const { check, log, done } = reporter();
   check('no tokens or secrets in the email', !/access_token|refresh_token|Bearer/i.test(em.html + em.text));
   const noAi = T.render('weekly_report', { report: rep, insights: null, lang: 'en' }, ctx);
   check('AI unavailable → factual report with a clear note', noAi.html.includes('AI insights weren’t available this week') && noAi.html.includes('€150.50'));
-  const nd = T.render('weekly_report', { report: empty, lang: 'en', connectUrl: 'https://orivenai.com/app?page=businessbrain&tab=connections' }, ctx);
+  const nd = T.render('weekly_report', { report: empty, lang: 'en', connectUrl: 'https://joincamo.com/app?page=businessbrain&tab=connections' }, ctx);
   check('no data → labelled "No performance data available", no fabricated figures', nd.subject.includes('no performance data available') && nd.html.includes('No performance data available') && !/€|\$\d/.test(nd.html) && nd.html.includes('tab=connections'));
   for (const l of ['nl', 'de', 'fr', 'es', 'pt']) {
     const x = T.render('weekly_report', { report: rep, insights: good, lang: l }, ctx);
     check(`${l}: localized subject + html lang`, x.subject !== em.subject && x.html.includes(`<html lang="${l}"`) && x.text.length > 200);
   }
   check('unknown language → English', T.render('weekly_report', { report: rep, lang: 'xx' }, ctx).subject === em.subject);
-  check('support reply email: no message content, link to the thread', (() => { const s = T.render('support_reply', { lang: 'de', url: 'https://orivenai.com/app?settings=subscription' }, ctx); return s.category === 'service' && /Antwort/.test(s.subject) && s.html.includes('settings=subscription'); })());
+  check('support reply email: no message content, link to the thread', (() => { const s = T.render('support_reply', { lang: 'de', url: 'https://joincamo.com/app?settings=subscription' }, ctx); return s.category === 'service' && /Antwort/.test(s.subject) && s.html.includes('settings=subscription'); })());
 
   // ── F. The job ───────────────────────────────────────────────────
   log('\nF. The job: eligibility, idempotency, retries, opt-out');
@@ -156,7 +156,7 @@ const { check, log, done } = reporter();
   let collectCalls = 0, aiCalls = 0, collectFail = false;
   const collect = async (user) => { collectCalls++; if (collectFail) throw Object.assign(new Error('x'), { code: 'X' }); return [metaRes, gRes, { platform: 'tiktok', status: 'not_connected' }, { platform: 'pinterest', status: 'reconnect' }]; };
   const aiCall = async () => { aiCalls++; return JSON.stringify(good); };
-  const R = runnerMod.createRunner({ db, sender: fakeSender, templates: T, lifecycle, collect, aiCall, appUrl: 'https://orivenai.com/app', apiUrl: 'https://api.test', log: () => {} });
+  const R = runnerMod.createRunner({ db, sender: fakeSender, templates: T, lifecycle, collect, aiCall, appUrl: 'https://joincamo.com/app', apiUrl: 'https://api.test', log: () => {} });
   const FUTURE = '2099-01-01T00:00:00Z', PAST = '2026-10-01T00:00:00Z';
   const prof = (n, plan, extra) => Object.assign({ id: uid(n), email: 'u' + n + '@example.invalid', subscription_status: plan, access_expires_at: FUTURE, timezone: 'Europe/Amsterdam', preferences: { language: 'en' } }, extra || {});
   // 1 legacy with access, 6 a period plan; 2 and 3 paid but their access ended; 4 never bought; 5 opted out.
@@ -178,7 +178,7 @@ const { check, log, done } = reporter();
   check('one AI call per user', aiCalls === 2, aiCalls);
   check('idempotency key per user and week', sends[0].idempotencyKey === `oriven:live:${uid(1)}:weekly_report:2026-10-12`);
   check('List-Unsubscribe header to the weekly-report off link', /weekly-report\/off/.test(sends[0].headers['List-Unsubscribe']));
-  check('Dutch account gets the Dutch email', sends.find((m) => m.to === 'u6@example.invalid').subject === 'Je wekelijkse OrivenAI-prestatierapport');
+  check('Dutch account gets the Dutch email', sends.find((m) => m.to === 'u6@example.invalid').subject === 'Je wekelijkse CAMO-prestatierapport');
   const wr = H.rows('weekly_reports');
   check('rows stored sent with validated report + insights', wr.length === 2 && wr.every((r) => r.status === 'sent' && r.report && r.insights && r.ai_status === 'ok'), wr.map((r) => r.status));
   check('email_sends ledger rows (service, weekly_report:<week>)', H.rows('email_sends').filter((r) => r.template === 'weekly_report' && r.status === 'sent' && r.dedupe_key === 'weekly_report:2026-10-12').length === 2);

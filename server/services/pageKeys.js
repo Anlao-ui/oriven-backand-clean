@@ -1,5 +1,5 @@
 // ════════════════════════════════════════════════════════════════
-// Pages of OrivenAI that something on the server can point the user to —
+// Pages of CAMO that something on the server can point the user to —
 // one list for the personal assistant's "open page" button
 // (tools/agentTools.js), the Marketing Plan's task buttons and Progress
 // (services/planCatalog.js). Neutral keys: the browser maps each one to the

@@ -58,11 +58,11 @@ const title = (t) => (t.match(/<title>([^<]*)/) || [])[1] || t.slice(0, 40);
   // A. Blog (the reported failure)
   for (const u of ['/blog', '/blog/', '/blog.html', '/blog?ref=nav']) {
     const r = await get(u);
-    check(`${u} → 200 Blog index (no redirect, no "Not found")`, r.status === 200 && /OrivenAI Blog/.test(title(r.body)), { status: r.status, location: r.location, title: title(r.body) });
+    check(`${u} → 200 Blog index (no redirect, no "Not found")`, r.status === 200 && /CAMO Blog/.test(title(r.body)), { status: r.status, location: r.location, title: title(r.body) });
   }
   for (const slug of ['oriven-ai-is-now-live', 'what-you-can-do-with-oriven', 'why-we-built-oriven']) {
     const r = await get('/blog/' + slug);
-    check(`/blog/${slug} → 200 article`, r.status === 200 && /OrivenAI Blog/.test(title(r.body)) && r.body.includes(`/blog/${slug}"`), { status: r.status, title: title(r.body) });
+    check(`/blog/${slug} → 200 article`, r.status === 200 && /CAMO Blog/.test(title(r.body)) && r.body.includes(`/blog/${slug}"`), { status: r.status, title: title(r.body) });
   }
 
   // B. Every prerendered route from _redirects, with and without a trailing slash

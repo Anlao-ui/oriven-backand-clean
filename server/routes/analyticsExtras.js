@@ -28,7 +28,7 @@
 // TOTAL_VIDEO_P100_COMPLETE, TOTAL_CHECKOUT,
 // TOTAL_CHECKOUT_VALUE_IN_MICRO_DOLLAR); Snap stats (video_views, quartile_1-3,
 // view_completion, swipes). None of these has been read from a live account
-// by OrivenAI yet — a refused field shows as "not available", never as 0.
+// by CAMO yet — a refused field shows as "not available", never as 0.
 // ════════════════════════════════════════════════════════════════
 const series = require('./analyticsSeries');
 

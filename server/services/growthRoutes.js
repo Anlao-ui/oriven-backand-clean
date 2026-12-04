@@ -8,7 +8,7 @@
 //   audiences     business_audiences (the audience, also shown in Control
 //                 Center) + a creative_assets row kind 'audience_profile'
 //                 with its targeting recommendations and where each part
-//                 came from. Always "prepared in OrivenAI": nothing is sent
+//                 came from. Always "prepared in CAMO": nothing is sent
 //                 to an ad platform from here.
 //   variations    /api/creative/variations already saves each set to
 //                 creative_assets; a chosen variation is saved as its own
@@ -118,7 +118,7 @@ function register(app, deps) {
   }
 
   // ── Audience Builder ──────────────────────────────────────────────
-  // What OrivenAI knows about the business, for audience suggestions.
+  // What CAMO knows about the business, for audience suggestions.
   async function audienceContext(userId) {
     const ctx = { onboarding: null, business: null, products: [], research: [], existing: [] };
     try { const row = await onboardingFlow.getRow(userId); if (row && row.answers && Object.keys(row.answers).length) ctx.onboarding = row.answers; } catch (_) {}

@@ -1,4 +1,4 @@
-# Snapchat Ads in OrivenAI
+# Snapchat Ads in CAMO
 
 Status as of 2026-11-14. Source of truth for the API: Snap's **Marketing API**
 docs (developers.snap.com/marketing-api). Login Kit and the Public Profile API
@@ -42,18 +42,18 @@ Activation: ads → ad squads → campaign, each a full-object `PUT` with only `
 
 ## Supported objectives and formats
 
-| OrivenAI goal | Snap objective | Optimisation |
+| CAMO goal | Snap objective | Optimisation |
 |---|---|---|
 | Traffic | `TRAFFIC` | `SWIPES` |
 | Awareness | `AWARENESS_AND_ENGAGEMENT` | `IMPRESSIONS` |
 
-Not offered: Sales and Leads (need a Snap Pixel / lead forms OrivenAI can't set up), App promotion.
+Not offered: Sales and Leads (need a Snap Pixel / lead forms CAMO can't set up), App promotion.
 Formats: full-screen image (framed whole on a blurred 1080 × 1920 background, JPEG ≤ 5 MB) and vertical video (1080 × 1920, MP4/MOV, ≥ 3 s, ≤ 32 MB, uploaded as is).
 Rules enforced in validation: one country per campaign (Snap needs a language entry for multi-country targeting), ≥ 5 per day per ad squad (budget split evenly), min age ≤ 35, `max_age` omitted at 55+.
 
 ## Metrics mapping (`GET /adaccounts/{id}/stats?breakdown=campaign`, DAY/HOUR start/end on the account timezone's hour)
 
-| OrivenAI | Snap field | Note |
+| CAMO | Snap field | Note |
 |---|---|---|
 | Spend | `spend` | micro-currency ÷ 1 000 000, account currency |
 | Impressions | `impressions` | |

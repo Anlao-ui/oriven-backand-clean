@@ -6,7 +6,7 @@
 //   • paid access required; the cost (FEATURE_COSTS.plan_generation) is
 //     charged once and returned when the new plan can't be written
 //   • the owner's instructions, their onboarding answers and what they saved
-//     in OrivenAI (research, audiences, competitors, campaigns) reach the
+//     in CAMO (research, audiences, competitors, campaigns) reach the
 //     model; tasks stay in-app (planCatalog actions only)
 //   • the current plan stays until the new one is ready; a failure changes
 //     nothing; the replaced plan is kept
@@ -87,7 +87,7 @@ H.net.handler = async (u, opts) => {
   old.assistant = 'scout'; old.generated_at = unlocked;
   H.rows('onboarding_sessions').push({ user_id: UID, status: 'completed', step: 'done', answers: ANSWERS, assistant: 'scout', plan_status: 'ready', plan: old, plan_ready_at: unlocked, unlocked_at: unlocked, plan_attempts: 1, website_attempts: 0,
     analysis: { horizon: { period: 'annual', label: '12 months', days: 365 } }, progress: { planAt: unlocked, done: { 'p1-a1': unlocked } } });
-  // What the owner saved in OrivenAI (and must survive)
+  // What the owner saved in CAMO (and must survive)
   H.rows('creative_assets').push({ id: 'ra1', user_id: UID, kind: 'research', status: 'ready', title: 'Gift-box market in the Netherlands', content: { type: 'market' }, created_at: new Date(Date.now() - 10 * DAY).toISOString() });
   H.rows('creative_assets').push({ id: 'ad1', user_id: UID, kind: 'ad', status: 'ready', title: 'Workshop ad', content: { text: 'Pour your own candle' }, created_at: new Date(Date.now() - 5 * DAY).toISOString(), source_route: '/api/generate-text' });
   H.rows('business_audiences').push({ id: 'au1', user_id: UID, name: 'Gift shoppers Utrecht' });
@@ -124,7 +124,7 @@ H.net.handler = async (u, opts) => {
   release(); AI.hold = null;
   for (let i = 0; i < 40 && (sess(UID).analysis || {}).regen; i++) await sleep(50);
   const first = AI.calls[0] || { sys: '', usr: '' };
-  check('C5 the model got the owner’s request, their answers, the previous plan and what they saved in OrivenAI', /We now sell gift boxes/.test(first.usr) && /Hand-poured soy candles and candle workshops/.test(first.usr) && /Turn local gift shoppers into repeat buyers/.test(first.usr) && /Gift-box market in the Netherlands/.test(first.usr) && /Gift shoppers Utrecht/.test(first.usr) && /Wax & Wick/.test(first.usr) && /Workshop launch/.test(first.usr), first.usr.slice(0, 300));
+  check('C5 the model got the owner’s request, their answers, the previous plan and what they saved in CAMO', /We now sell gift boxes/.test(first.usr) && /Hand-poured soy candles and candle workshops/.test(first.usr) && /Turn local gift shoppers into repeat buyers/.test(first.usr) && /Gift-box market in the Netherlands/.test(first.usr) && /Gift shoppers Utrecht/.test(first.usr) && /Wax & Wick/.test(first.usr) && /Workshop launch/.test(first.usr), first.usr.slice(0, 300));
   check('C6 …and the rule to follow it within the in-app task rules', /owner_request/.test(first.sys) && /never overrides them/.test(first.sys) && /oriven_context/.test(first.sys));
   check('C7 it covers the rest of the access: 120 days left → a 3-month plan (6 phases)', /covering the next 3 months/.test(first.sys), first.sys.slice(0, 200));
   r = await H.call('GET', '/api/onboarding/plan', TOK);

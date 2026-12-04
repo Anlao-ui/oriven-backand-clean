@@ -6,7 +6,7 @@
 // RUN: node tests/email-safety.test.js   (from oriven-backend/server)
 // ════════════════════════════════════════════════════════════════
 const { boot, reporter } = require('./helpers/mockServer');
-const H = boot({ port: 5601, env: { SMTP_USER: 'mailer@example.invalid', SMTP_PASS: 'x', EMAIL_UNSUBSCRIBE_SECRET: 'unsub-test-secret', PUBLIC_API_URL: 'http://127.0.0.1:5601', FRONTEND_URL: 'https://orivenai.com', EMAIL_LIFECYCLE_SINCE: '2026-06-01T00:00:00Z', SIGNUP_LIMIT_PER_IP_HOUR: '100' } });
+const H = boot({ port: 5601, env: { SMTP_USER: 'mailer@example.invalid', SMTP_PASS: 'x', EMAIL_UNSUBSCRIBE_SECRET: 'unsub-test-secret', PUBLIC_API_URL: 'http://127.0.0.1:5601', FRONTEND_URL: 'https://joincamo.com', EMAIL_LIFECYCLE_SINCE: '2026-06-01T00:00:00Z', SIGNUP_LIMIT_PER_IP_HOUR: '100' } });
 const { check, log, done } = reporter();
 const DAY = 864e5, HOUR = 36e5, now = Date.now();
 const ago = (ms) => new Date(now - ms).toISOString();
@@ -37,7 +37,7 @@ const setEnv = (o) => { for (const [k, v] of Object.entries(o)) { if (v == null)
 
   log('\nA. Test mode processes ONLY allowlisted accounts');
   H.rows('profiles').push(P(OWNER, 'Owner@My-Company.test', 2 * HOUR), P(CUST, 'customer@example.invalid', 2 * HOUR));
-  setEnv({ EMAIL_MODE: 'test', RESEND_API_KEY: 're_test_mock', EMAIL_FROM: 'OrivenAI <hello@mail.orivenai.com>', EMAIL_TEST_ALLOWLIST: '' });
+  setEnv({ EMAIL_MODE: 'test', RESEND_API_KEY: 're_test_mock', EMAIL_FROM: 'CAMO <support@joincamo.com>', EMAIL_TEST_ALLOWLIST: '' });
   H.rows('profiles')[0].email = 'owner@my-company.test';
   let s = await L.runOnce({ now });
   check('empty allowlist → nobody processed, nothing written', s.considered === 0 && H.rows('email_sends').length === 0 && resend.sent.length === 0, s);
@@ -115,7 +115,7 @@ const setEnv = (o) => { for (const [k, v] of Object.entries(o)) { if (v == null)
   const t1 = tokenFrom(v1 && v1.text);
   check('link token matches the stored HASH (raw token not stored)', t1 && accounts.hashToken(t1) === prof('v1@example.invalid').verification_token_hash && !JSON.stringify(prof('v1@example.invalid')).includes(t1));
   // Regression: the link must open the app (/app reads verify_token), never the landing page.
-  check('Resend verification link points to https://orivenai.com/app?verify_token=…', v1 && String(v1.text).includes('https://orivenai.com/app?verify_token=' + t1) && !/orivenai\.com\/?\?verify_token=/.test(v1.text), v1 && String(v1.text).match(/https?:\/\/\S+/));
+  check('Resend verification link points to https://joincamo.com/app?verify_token=…', v1 && String(v1.text).includes('https://joincamo.com/app?verify_token=' + t1) && !/joincamo\.com\/?\?verify_token=/.test(v1.text), v1 && String(v1.text).match(/https?:\/\/\S+/));
   check('idempotency key derived from the token hash', v1 && v1.key === 'oriven:live:verify:' + prof('v1@example.invalid').verification_token_hash.slice(0, 32), v1 && v1.key);
   r = await H.call('POST', '/api/verify-email', null, { token: t1 });
   check('the Resend link verifies the address', r.status === 200 && prof('v1@example.invalid').email_verified === true);
@@ -153,7 +153,7 @@ const setEnv = (o) => { for (const [k, v] of Object.entries(o)) { if (v == null)
   const oldHash = prof('v5@example.invalid').verification_token_hash;
   r = await H.call('POST', '/api/resend-verification', tok5);
   check('after the cooldown → one new email with a new token', r.status === 200 && resend.sent.length === n + 1 && prof('v5@example.invalid').verification_token_hash !== oldHash);
-  check('resent link also points to /app?verify_token=…', /https:\/\/orivenai\.com\/app\?verify_token=[a-f0-9]{64}/.test(resend.sent[n].text));
+  check('resent link also points to /app?verify_token=…', /https:\/\/joincamo\.com\/app\?verify_token=[a-f0-9]{64}/.test(resend.sent[n].text));
   const again = await sender.send({ to: 'v5@example.invalid', subject: 's', html: 'h', text: 't', idempotencyKey: resend.sent[n].key });
   check('same token resent → Resend dedupes (same email id, nothing new)', again.id === 'em_' + (n + 1) && resend.sent.length === n + 1);
 

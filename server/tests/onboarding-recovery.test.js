@@ -86,7 +86,7 @@ const BIZ_ANSWERS = { name: 'Bloom & Wick', industry: 'Retail & e-commerce', off
   r = await call('GET', '/api/onboarding/recovery', L1);
   const kn = Object.fromEntries((r.body.known || []).map((k) => [k.path, k]));
   check('1.2 recovery is available for the legacy subscription’s real interval (Stripe: monthly → 1 month)', r.body.available === true && r.body.period === 'monthly' && r.body.horizon.label === '1 month', r.body);
-  check('1.3 what OrivenAI already knows is reused (business name, industry, offer, area from the business profile) and not asked again', ['business.name', 'business.industry', 'business.offer', 'business.area'].every((p) => kn[p] && kn[p].source === 'business_profile') && !r.body.missing.some((f) => f.path.startsWith('business.')), { known: Object.keys(kn), missing: r.body.missing.map((f) => f.path) });
+  check('1.3 what CAMO already knows is reused (business name, industry, offer, area from the business profile) and not asked again', ['business.name', 'business.industry', 'business.offer', 'business.area'].every((p) => kn[p] && kn[p].source === 'business_profile') && !r.body.missing.some((f) => f.path.startsWith('business.')), { known: Object.keys(kn), missing: r.body.missing.map((f) => f.path) });
   check('1.4 only the missing answers are asked (15), each with its question and, for choices, the options', r.body.missing.length === 15 && r.body.missing.every((f) => f.label && f.type) && r.body.missing.find((f) => f.path === 'budget.time').options.length === 5);
   check('1.5 reading the recovery form makes no AI call and no write', AI.calls === 0 && !sess('rcL1'));
   r = await call('POST', '/api/onboarding/recovery', L1, { answers: Object.assign({}, REST, { business: { name: 'Bloom & Wick Studio' } }), assistant: 'nova' });
@@ -158,7 +158,7 @@ const BIZ_ANSWERS = { name: 'Bloom & Wick', industry: 'Retail & e-commerce', off
   const u1 = await call('GET', '/api/onboarding/recovery', U1), u2 = await call('GET', '/api/onboarding/recovery', U2);
   check('5.1 legacy access without a readable subscription interval: "period_unknown", no length invented (period null), the known answers still shown', u1.body.available === false && u1.body.reason === 'period_unknown' && u1.body.period === null && u2.body.reason === 'period_unknown' && Array.isArray(u1.body.missing), { u1: u1.body.reason, u2: u2.body.reason });
   r = await call('POST', '/api/onboarding/recovery', U1, { answers: Object.assign({ business: BIZ_ANSWERS }, REST), assistant: 'vector' });
-  check('5.2 …and nothing is generated (409 PERIOD_UNKNOWN with the support contact), no session', r.status === 409 && r.body.code === 'PERIOD_UNKNOWN' && /contact@orivenai\.com/.test(r.body.error) && !sess('rcU1') && AI.calls === ai5, r.body);
+  check('5.2 …and nothing is generated (409 PERIOD_UNKNOWN with the support contact), no session', r.status === 409 && r.body.code === 'PERIOD_UNKNOWN' && /support@joincamo\.com/.test(r.body.error) && !sess('rcU1') && AI.calls === ai5, r.body);
   const Y = user('rcY', { subscription_status: 'professional', access_expires_at: FUTURE, access_plan: 'professional', stripe_subscription_id: 'sub_year' });
   r = await call('GET', '/api/onboarding/recovery', Y);
   check('5.3 a yearly legacy subscription maps to the Annual length (12 months)', r.body.period === 'annual' && r.body.horizon.label === '12 months');

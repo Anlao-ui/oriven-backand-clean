@@ -29,8 +29,8 @@ const C = {
   green: '#269B62', headEyebrow: '#E7F4EC',
 };
 // E-mail clients don't render SVG: PNG mascots (white on the purple header, purple on white).
-const LOGO = 'https://orivenai.com/assets/camo/camo-mascot-white-128.png';
-const LOGO_ON_LIGHT = 'https://orivenai.com/assets/camo/camo-mascot-128.png';
+const LOGO = 'https://joincamo.com/assets/camo/camo-mascot-white-128.png';
+const LOGO_ON_LIGHT = 'https://joincamo.com/assets/camo/camo-mascot-128.png';
 const SANS = "Geist,-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif";
 const SERIF = "'Instrument Serif',Georgia,'Times New Roman',serif";
 
@@ -109,15 +109,15 @@ function panel(label, inner) {
 }
 
 // ctx: { appUrl, unsubscribeUrl?, postalAddress? } — postalAddress is the full
-// sender line (EMAIL_POSTAL_ADDRESS, e.g. "OrivenAI B.V. · Street 1, 1234 AB City · KvK …"). — postalAddress is the full sender line
-// (EMAIL_POSTAL_ADDRESS, e.g. "OrivenAI B.V. · Street 1, 1234 AB City · KvK …").
+// sender line (EMAIL_POSTAL_ADDRESS, e.g. "Oriven · Street 1, 1234 AB City · KvK …"). — postalAddress is the full sender line
+// (EMAIL_POSTAL_ADDRESS, e.g. "Oriven · Street 1, 1234 AB City · KvK …").
 function layout({ eyebrow, heading, preheader, body, ctx, category, why, lang }) {
   const footer =
     small(esc(why)) +
     (category === 'marketing' && ctx.unsubscribeUrl
       ? small(`Don’t want these emails? <a href="${esc(ctx.unsubscribeUrl)}" style="color:${C.muted};text-decoration:underline">Unsubscribe</a>. Account and billing emails will still reach you.`)
       : '') +
-    small(`${ctx.postalAddress ? esc(ctx.postalAddress) : 'CAMO'} · <a href="mailto:contact@orivenai.com" style="color:${C.muted};text-decoration:underline">contact@orivenai.com</a>`);
+    small(`${ctx.postalAddress ? esc(ctx.postalAddress) : 'CAMO'} · <a href="mailto:support@joincamo.com" style="color:${C.muted};text-decoration:underline">support@joincamo.com</a>`);
   return `<!doctype html><html lang="${esc(lang || 'en')}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
     `<meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"><title>${esc(heading)}</title>` +
     `<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif&family=Geist:wght@400;600;700&display=swap" rel="stylesheet">` +
@@ -151,7 +151,7 @@ function layout({ eyebrow, heading, preheader, body, ctx, category, why, lang })
 function textFooter(ctx, category, why) {
   return `\n\n—\n${why}` +
     (category === 'marketing' && ctx.unsubscribeUrl ? `\nUnsubscribe: ${ctx.unsubscribeUrl}` : '') +
-    `\n${ctx.postalAddress || 'CAMO'} · contact@orivenai.com`;
+    `\n${ctx.postalAddress || 'CAMO'} · support@joincamo.com`;
 }
 
 function make({ category, subject, eyebrow, heading, preheader, body, text, ctx, why, lang }) {
@@ -217,12 +217,12 @@ const TEMPLATES = {
       ]) +
       // One primary action per email: when confirming is the ask, the app link is secondary.
       (d.verifyUrl ? p(link('Create my first ad &rarr;', create)) : button('Create my first ad', create)) +
-      small(`Questions? Write to <a href="mailto:contact@orivenai.com" style="color:${C.muted};text-decoration:underline">contact@orivenai.com</a>.`);
+      small(`Questions? Write to <a href="mailto:support@joincamo.com" style="color:${C.muted};text-decoration:underline">support@joincamo.com</a>.`);
     return make({ category: 'service', subject: 'Welcome to CAMO', eyebrow: 'Welcome', heading: d.firstName ? `Welcome, ${d.firstName}` : 'Welcome to CAMO',
       preheader: 'Your workspace is ready. Here’s how to get your first ad live.', body, ctx, why: WHY.account,
       text: `Welcome${d.firstName ? ', ' + d.firstName : ' to CAMO'}\n\nYour CAMO workspace is ready: research your market, create ads for Google, Meta, TikTok and Pinterest, launch them and follow how they perform.\n\n` +
         (d.verifyUrl ? `First, confirm your email (link works 14 days):\n${d.verifyUrl}\n\n` : '') +
-        `Getting your first ad live:\n1. Create: describe what you sell and who it’s for, then pick a platform.\n2. Review in Launch: see what’s ready to publish.\n3. Publish and follow: connect your ad account, publish when you choose, follow results in Campaigns.\n\nCreate my first ad: ${create}\n\nQuestions? contact@orivenai.com` });
+        `Getting your first ad live:\n1. Create: describe what you sell and who it’s for, then pick a platform.\n2. Review in Launch: see what’s ready to publish.\n3. Publish and follow: connect your ad account, publish when you choose, follow results in Campaigns.\n\nCreate my first ad: ${create}\n\nQuestions? support@joincamo.com` });
   },
 
   // 2 — First-ad reminder (marketing). The plan line depends on the account:
@@ -359,7 +359,7 @@ const dsmall = (t) => `<p style="margin:0 0 10px;font-family:${SANS};font-size:1
 function darkLayout({ heading, preheader, body, ctx, why }) {
   const footer = dsmall(esc(why)) +
     (ctx.unsubscribeUrl ? dsmall(`Don’t want these emails? <a href="${esc(ctx.unsubscribeUrl)}" style="color:${D.muted};text-decoration:underline">Unsubscribe</a>. Account and billing emails will still reach you.`) : '') +
-    dsmall(`${ctx.postalAddress ? esc(ctx.postalAddress) : 'CAMO'} · <a href="mailto:contact@orivenai.com" style="color:${D.muted};text-decoration:underline">contact@orivenai.com</a>`);
+    dsmall(`${ctx.postalAddress ? esc(ctx.postalAddress) : 'CAMO'} · <a href="mailto:support@joincamo.com" style="color:${D.muted};text-decoration:underline">support@joincamo.com</a>`);
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
     `<meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"><title>${esc(heading)}</title>` +
     `<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif&family=Geist:wght@400;600;700&display=swap" rel="stylesheet">` +
@@ -397,8 +397,8 @@ function campaignAccessPlans(d, ctx) {
     button('See the plans', url) +
     dp('The CAMO Team', 'margin-top:20px;color:' + D.ink);
   const why = 'You’re receiving this because you turned on marketing emails in your CAMO settings.';
-  const text = `Hi there,\n\nYou’ve already taken the first step by joining CAMO.\n\nOrivenAI gives you the full advertising workflow in one place: research your market, create advertising content, launch campaigns and manage them with Automations.\n\nEvery plan includes every feature. You choose how long you want access, from ${fromPrice()} for 14 days, and you pay once: nothing renews automatically.\n\nPlans (prices excl. VAT — the VAT for your location is added at checkout):\n- ${rows.join('\n- ')}\n\nSee the plans: ${url}\n\nThe CAMO Team` +
-    `\n\n—\n${why}` + (ctx.unsubscribeUrl ? `\nUnsubscribe: ${ctx.unsubscribeUrl}` : '') + `\n${ctx.postalAddress || 'CAMO'} · contact@orivenai.com`;
+  const text = `Hi there,\n\nYou’ve already taken the first step by joining CAMO.\n\nCAMO gives you the full advertising workflow in one place: research your market, create advertising content, launch campaigns and manage them with Automations.\n\nEvery plan includes every feature. You choose how long you want access, from ${fromPrice()} for 14 days, and you pay once: nothing renews automatically.\n\nPlans (prices excl. VAT — the VAT for your location is added at checkout):\n- ${rows.join('\n- ')}\n\nSee the plans: ${url}\n\nThe CAMO Team` +
+    `\n\n—\n${why}` + (ctx.unsubscribeUrl ? `\nUnsubscribe: ${ctx.unsubscribeUrl}` : '') + `\n${ctx.postalAddress || 'CAMO'} · support@joincamo.com`;
   return { category: 'marketing', subject: 'Ready to do more with CAMO?', html: darkLayout({ heading: 'Ready to do more with CAMO?', preheader: `The full advertising workflow, from ${fromPrice()} for 14 days.`, body, ctx, why }), text };
 }
 TEMPLATES.campaign_access_plans = campaignAccessPlans;

@@ -4,7 +4,7 @@
 // Platforms have exact image rules (Google: landscape marketing images must
 // be 1.91:1 ±1%, logos and square images 1:1 ±1%); generated images come in
 // a few fixed sizes (1024×1024, 1536×1024, 1024×1536). This module turns
-// what OrivenAI has into what each platform accepts — by cropping/padding,
+// what CAMO has into what each platform accepts — by cropping/padding,
 // never by stretching — and reports the result so validation can be exact.
 // ════════════════════════════════════════════════════════════════
 const sharp = require('sharp');

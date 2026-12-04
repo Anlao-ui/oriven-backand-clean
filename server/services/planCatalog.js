@@ -1,6 +1,6 @@
 // ════════════════════════════════════════════════════════════════
 // What a Marketing Plan task can be — ONLY work the user does inside
-// OrivenAI. The plan generator (services/onboardingFlow.js) must pick one
+// CAMO. The plan generator (services/onboardingFlow.js) must pick one
 // of these for every task; a task naming anything else is dropped, so the
 // plan can never send the user to do marketing outside the product.
 //
@@ -19,8 +19,8 @@
 //           can't be ticked by hand; the n-th task of the same kind needs
 //           n results (services/progressFacts.js).
 //   stage   where it sits in the roadmap's natural order
-//   mode    how it happens: 'done' (in OrivenAI), 'prepared' (prepared in
-//           OrivenAI; you set it up or publish it), 'platform' (through your
+//   mode    how it happens: 'done' (in CAMO), 'prepared' (prepared in
+//           CAMO; you set it up or publish it), 'platform' (through your
 //           connected ad account)
 //   needs   what you need before you start; result: what exists when done.
 //           Fixed text per action, shown on every plan (old ones included).
@@ -100,7 +100,7 @@ function promptList() {
   return Object.keys(ACTIONS).map((id) => `${id} — ${ACTIONS[id].label} (${PAGES[ACTIONS[id].page].label})`).join('\n');
 }
 
-// For the browser: each action's label, page, button and whether OrivenAI
+// For the browser: each action's label, page, button and whether CAMO
 // verifies it ('auto') or the user confirms it ('manual').
 function clientCatalog() {
   const out = {};

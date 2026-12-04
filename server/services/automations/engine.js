@@ -135,10 +135,10 @@ function createEngine(deps) {
 
   // ── Activation (shared with Launch) ──────────────────────────────
   // Maps services/campaignActivation.js run() to an execution result:
-  //   completed — everything OrivenAI created is on, read back from the platform
+  //   completed — everything CAMO created is on, read back from the platform
   //   partial   — the campaign is on, but ads / ad sets are still paused, or
   //               the platform couldn't be read back, or there is no record of
-  //               what OrivenAI created (nothing was guessed)
+  //               what CAMO created (nothing was guessed)
   //   failed    — the campaign was NOT switched on (it stays paused)
   //   skipped   — Launch (or another run) is activating it right now
   // A timed-out step is "unconfirmed" and never retried automatically.
@@ -199,7 +199,7 @@ function createEngine(deps) {
         if (c.status === want) return Object.assign(out, { status: 'skipped', reason: want === 'paused' ? 'already_paused' : 'already_active', previous: { status: c.status }, next: { status: c.status } });
         if (c.status !== 'active' && c.status !== 'paused') return Object.assign(out, { status: 'skipped', reason: 'status_unknown', previous: { status: c.rawStatus } });
         // Meta / TikTok / Pinterest: switching on is Launch's activation (the
-        // ad sets and ads OrivenAI created, ads first, campaign last, read
+        // ad sets and ads CAMO created, ads first, campaign last, read
         // back) — never the campaign status alone, which can leave ads paused.
         if (want === 'active' && activateCampaign && ACTIVATED_PLATFORMS.indexOf(a.platform) !== -1) return Object.assign(out, await activationResult(a, c));
         await adapter.setStatus(user, c.id, want);

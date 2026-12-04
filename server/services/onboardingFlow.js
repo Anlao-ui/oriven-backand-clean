@@ -2,7 +2,7 @@
 //
 // The new-account flow (frontend js/onboardingFlow.js): a short questionnaire,
 // an optional reading of the business's own website, the choice of one of the
-// six OrivenAI assistants, and one personalized marketing plan generated
+// six CAMO assistants, and one personalized marketing plan generated
 // BEFORE the paywall and shown only AFTER a confirmed payment.
 //
 // Storage: onboarding_sessions (docs/migrations/2026-10-onboarding-sessions.sql),
@@ -397,7 +397,7 @@ async function analyzeWebsite(userId, rawUrl) {
 
 // ── Plan preview (free, before payment) ──────────────────────────
 // A short first version of the plan from the owner's answers only, so they
-// see what OrivenAI makes of their business before buying. The full plan for
+// see what CAMO makes of their business before buying. The full plan for
 // the purchased period is still written after payment (startPlan). One AI
 // call, at most MAX_PREVIEWS per account (cached per set of answers), within
 // the onboarding's daily AI cap. Stored in onboarding_sessions.analysis.preview
@@ -588,7 +588,7 @@ const PLAN_SECTIONS = [
 
 // The plan covers the access the customer bought (services/pricing.js
 // periods): its roadmap has one phase per week, fortnight or month of that
-// period. Every task is work done INSIDE OrivenAI (services/planCatalog.js)
+// period. Every task is work done INSIDE CAMO (services/planCatalog.js)
 // and becomes a step on the Progress page with a button to its page.
 // perPhase: the most tasks a phase may hold; target: the guideline given to
 // the model (a month ≈ 10–15 meaningful tasks; never padded). Long periods
@@ -601,13 +601,13 @@ const HORIZONS = {
   semiannual: { period: 'semiannual', label: '6 months',  days: 182, perPhase: 16, target: '10–15', chunk: 3, maxTokens: 8000, phases: ['Month 1', 'Month 2', 'Month 3', 'Month 4', 'Month 5', 'Month 6'] },
   annual:     { period: 'annual',     label: '12 months', days: 365, perPhase: 16, target: '10–15', chunk: 3, maxTokens: 8000, phases: ['Month 1', 'Month 2', 'Month 3', 'Month 4', 'Month 5', 'Month 6', 'Month 7', 'Month 8', 'Month 9', 'Month 10', 'Month 11', 'Month 12'] },
 };
-// Where in OrivenAI a step of an OLDER plan is done (plans written before
+// Where in CAMO a step of an OLDER plan is done (plans written before
 // tasks named a catalogue action; still shown, never generated again).
 const STEP_AREAS = ['research', 'create', 'launch', 'campaigns', 'automations', 'outside'];
 const AREA_PAGE = { research: 'research', create: 'create', launch: 'launch', campaigns: 'campaigns', automations: 'automations' };
 function horizonFor(planId) { return HORIZONS[planId] || null; }
 
-// Tasks that would send the owner outside OrivenAI. The catalogue already
+// Tasks that would send the owner outside CAMO. The catalogue already
 // makes them impossible; this also drops a task whose words describe one.
 const OUTSIDE_WORK = /\b(seo|search engine optimi[sz]|blog|article|interview|cold[- ]?call|phone (?:your|potential)|door[- ]to[- ]door|flyer|leaflet|print ad|agency|hire|networking event|trade show|podcast|newsletter|press release|word of mouth)\b/i;
 
@@ -746,7 +746,7 @@ function sanitizePlan(raw, maxChannels, horizon) {
 // Pure. One step per roadmap task, ids stable for this plan ("p<phase>-
 // a<task>"); phase dates spread the plan's period evenly from `startIso`
 // (when access began). done: { <stepId>: ISO time } the user confirmed
-// (only for tasks OrivenAI can't see). facts: services/progressFacts.js —
+// (only for tasks CAMO can't see). facts: services/progressFacts.js —
 // a verified task is done when there are enough real results of its kind
 // (the n-th task of a kind needs n), never by opening a page.
 // Each step: { id, step (title), why, what, action, page, button, verify
@@ -903,7 +903,7 @@ async function startPlan(userId, opts) {
   const stale = row.plan_status === 'generating' && row.plan_started_at && Date.now() - Date.parse(row.plan_started_at) > STALE_GENERATION_MS;
   if (row.plan_status === 'generating' && !stale) return { status: 'generating' };
   if ((row.plan_attempts || 0) >= MAX_PLAN_ATTEMPTS) {
-    throw new FlowError(429, 'PLAN_ATTEMPTS_USED', 'We couldn’t prepare your strategy. Please contact contact@orivenai.com and we’ll sort it out.');
+    throw new FlowError(429, 'PLAN_ATTEMPTS_USED', 'We couldn’t prepare your strategy. Please contact support@joincamo.com and we’ll sort it out.');
   }
   if (!_aiBudgetLeft()) throw BUSY(); // refused before the claim: no attempt used
   const claimed = await _claim(row, horizon);
@@ -923,7 +923,7 @@ async function startPlan(userId, opts) {
 // ── A new plan on request ─────────────────────────────────────────
 // The owner asks for a new version of their plan, with their own
 // instructions. Built from their current onboarding answers, what they saved
-// in OrivenAI (context) and the instructions; covers the rest of their access
+// in CAMO (context) and the instructions; covers the rest of their access
 // (the longest period that fits). The current plan stays visible and usable
 // until the new one is ready — a failed attempt changes nothing. The plan
 // replaced is kept (analysis.previous_plan); Progress follows the new plan
@@ -1123,7 +1123,7 @@ async function getProgress(userId) {
 }
 
 // Marks one step done or not done by hand. Only ids that exist in the plan,
-// and only tasks OrivenAI can't verify: a verified task (e.g. "Launch a
+// and only tasks CAMO can't verify: a verified task (e.g. "Launch a
 // campaign") completes from the real result, never from a click.
 async function setStep(userId, stepId, isDone) {
   const row = await getRow(userId);
@@ -1143,7 +1143,7 @@ async function setStep(userId, stepId, isDone) {
 // ── Missing-plan recovery (paying customers from before the onboarding) ──
 // A customer with confirmed paid access but no marketing plan (registered
 // before the guided onboarding existed, or paid with answers incomplete)
-// creates the plan they are owed: OrivenAI reuses what it already knows
+// creates the plan they are owed: CAMO reuses what it already knows
 // (saved onboarding answers, the business profile, the chosen assistant),
 // asks only for what's missing, and starts the normal plan generation for
 // the purchased period. Never touches purchases, access or credits.
@@ -1179,7 +1179,7 @@ function _display(path, value) {
   return String(value);
 }
 
-// Pure: answers OrivenAI already has. Saved onboarding answers win; the
+// Pure: answers CAMO already has. Saved onboarding answers win; the
 // business profile fills what they don't have (only fields that map
 // cleanly — free text into free-text answers, nothing guessed into a choice).
 function legacyPrefill(sessionAnswers, business) {
@@ -1235,7 +1235,7 @@ async function recover(userId, ctx, body) {
     if (st.reason === 'plan_exists') throw new FlowError(409, 'PLAN_EXISTS', 'You already have a marketing plan.');
     if (st.reason === 'generating') throw new FlowError(409, 'PLAN_GENERATING', 'Your marketing plan is already being written.');
     if (st.reason === 'failed') throw new FlowError(409, 'PLAN_FAILED', 'Your marketing plan couldn’t be prepared. Use “Try again” on the Marketing Plan page.');
-    throw new FlowError(409, 'PERIOD_UNKNOWN', 'We couldn’t find the length of your current plan, so we can’t size your marketing plan yet. Email contact@orivenai.com and we’ll sort it out.');
+    throw new FlowError(409, 'PERIOD_UNKNOWN', 'We couldn’t find the length of your current plan, so we can’t size your marketing plan yet. Email support@joincamo.com and we’ll sort it out.');
   }
   const b = body || {};
   const row = await getRow(userId);

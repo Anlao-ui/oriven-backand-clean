@@ -54,7 +54,7 @@ const DAY = 864e5;
 function createCampaigns({ db, sender, templates, lifecycle, appUrl, log, env }) {
   log = log || (() => {});
   env = env || process.env;
-  const app = () => (typeof appUrl === 'function' ? appUrl() : appUrl) || 'https://orivenai.com/app';
+  const app = () => (typeof appUrl === 'function' ? appUrl() : appUrl) || 'https://joincamo.com/app';
   const prefix = () => (sender.scope() === 'test' ? 'test:' : '');
   const keyFor = (c) => 'campaign:' + c.id;
   const short = (id) => String(id).slice(0, 8);
@@ -63,7 +63,7 @@ function createCampaigns({ db, sender, templates, lifecycle, appUrl, log, env })
   const ctaUrl = () => app() + '?plans=1'; // opens the in-app plans for the signed-in user (js/onboarding.js)
 
   function render(c, userId) {
-    const unsub = userId ? lifecycle.unsubscribeUrl(userId) : 'https://orivenai.com/unsubscribe-preview';
+    const unsub = userId ? lifecycle.unsubscribeUrl(userId) : 'https://joincamo.com/unsubscribe-preview';
     return { unsub, out: templates.render(c.template, { ctaUrl: ctaUrl() }, { appUrl: app(), unsubscribeUrl: unsub || undefined, postalAddress: env.EMAIL_POSTAL_ADDRESS || '' }) };
   }
 

@@ -8,9 +8,9 @@
 const { boot, reporter } = require('./helpers/mockServer');
 const ADMIN = '00000000-0000-4000-8000-0000000003aa';
 const H = boot({ port: 5630, env: {
-  ADMIN_USER_IDS: ADMIN, RESEND_API_KEY: 're_test_mock', EMAIL_FROM: 'OrivenAI <hello@mail.orivenai.com>',
-  EMAIL_UNSUBSCRIBE_SECRET: 'unsub-test-secret', PUBLIC_API_URL: 'http://127.0.0.1:5630', FRONTEND_URL: 'https://orivenai.com',
-  EMAIL_POSTAL_ADDRESS: 'OrivenAI · Test Street 1 · Amsterdam',
+  ADMIN_USER_IDS: ADMIN, RESEND_API_KEY: 're_test_mock', EMAIL_FROM: 'CAMO <support@joincamo.com>',
+  EMAIL_UNSUBSCRIBE_SECRET: 'unsub-test-secret', PUBLIC_API_URL: 'http://127.0.0.1:5630', FRONTEND_URL: 'https://joincamo.com',
+  EMAIL_POSTAL_ADDRESS: 'CAMO · Test Street 1 · Amsterdam',
 } });
 const { check, log, done } = reporter();
 const CID = 'access-plans-2026-11';
@@ -48,7 +48,7 @@ H.net.handler = async (url, opts) => {
 
   // ── A. The email ───────────────────────────────────────────────
   log('\nA. Email content and rendering');
-  const e = T.render('campaign_access_plans', {}, { appUrl: 'https://orivenai.com/app', unsubscribeUrl: 'https://x/unsub', postalAddress: 'OrivenAI · Street' });
+  const e = T.render('campaign_access_plans', {}, { appUrl: 'https://joincamo.com/app', unsubscribeUrl: 'https://x/unsub', postalAddress: 'CAMO · Street' });
   check('subject', e.subject === 'Ready to do more with CAMO?');
   check('preview text', e.html.includes('The full advertising workflow, from €17 for 14 days.'));
   check('marketing category (needs consent + unsubscribe)', e.category === 'marketing');
@@ -58,10 +58,10 @@ H.net.handler = async (url, opts) => {
   check('no retired plan names or Free wording', !/Starter|Free account|€9\.95/.test(e.html + e.text));
   check('benefits: full workflow, research, create, launch, Automations', ['full advertising workflow', 'research your market, create advertising content, launch campaigns and manage them with Automations'].every((s) => e.html.includes(s)));
   check('the copy, in order', ['Hi there,', 'You’ve already taken the first step by joining CAMO.', 'CAMO gives you the full advertising workflow', 'Every plan includes every feature.', 'The CAMO Team'].every((t, i, a) => e.html.indexOf(t) >= 0 && (i === 0 || e.html.indexOf(t) > e.html.indexOf(a[i - 1]))));
-  check('CTA "See the plans" → https://orivenai.com/app?plans=1 (opens the in-app plans)', /href="https:\/\/orivenai\.com\/app\?plans=1"[^>]*>See the plans/.test(e.html));
+  check('CTA "See the plans" → https://joincamo.com/app?plans=1 (opens the in-app plans)', /href="https:\/\/joincamo\.com\/app\?plans=1"[^>]*>See the plans/.test(e.html));
   check('light CAMO design: purple action, green accent; mobile rules; table layout', e.html.includes('background:#FFFFFF') && e.html.includes('#7041C8') && e.html.includes('#269B62') && /max-width:620px/.test(e.html) && /role="presentation"/.test(e.html) && /color-scheme" content="light"/.test(e.html));
-  check('unsubscribe link + "account and billing emails still reach you" + postal address', e.html.includes('https://x/unsub') && e.html.includes('Account and billing emails will still reach you') && e.html.includes('OrivenAI · Street'));
-  check('plain-text version with CTA and unsubscribe', e.text.includes('See the plans: https://orivenai.com/app?plans=1') && e.text.includes('Unsubscribe: https://x/unsub'));
+  check('unsubscribe link + "account and billing emails still reach you" + postal address', e.html.includes('https://x/unsub') && e.html.includes('Account and billing emails will still reach you') && e.html.includes('CAMO · Street'));
+  check('plain-text version with CTA and unsubscribe', e.text.includes('See the plans: https://joincamo.com/app?plans=1') && e.text.includes('Unsubscribe: https://x/unsub'));
   check('not aggressive: no urgency words', !/hurry|last chance|limited time|act now|expires/i.test(e.html));
 
   // ── B. Admin API is admin-only ─────────────────────────────────
@@ -73,7 +73,7 @@ H.net.handler = async (url, opts) => {
   check('admin: campaign listed, not approved, mode off', r.status === 200 && r.body.campaigns[0].id === CID && r.body.campaigns[0].approved === false && r.body.mode === 'off');
   check('unknown campaign → 404', (await A('GET', '/nope/audience')).status === 404);
   r = await A('GET', '/' + CID + '/preview');
-  check('preview returns the rendered email', r.status === 200 && r.body.subject === 'Ready to do more with CAMO?' && /See the plans/.test(r.body.html) && r.body.ctaUrl === 'https://orivenai.com/app?plans=1');
+  check('preview returns the rendered email', r.status === 200 && r.body.subject === 'Ready to do more with CAMO?' && /See the plans/.test(r.body.html) && r.body.ctaUrl === 'https://joincamo.com/app?plans=1');
 
   // ── C. Audience ────────────────────────────────────────────────
   log('\nC. Audience: Free + explicit consent only');

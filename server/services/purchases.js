@@ -67,7 +67,7 @@ const idOf = (v) => (v && typeof v === 'object' ? v.id : v) || null;
 // {CHECKOUT_SESSION_ID} is left as is — Stripe fills it in. Coming back to
 // success_url proves nothing: access opens only on a confirmed payment
 // (webhook / sync-checkout → fulfill_purchase()).
-const PRODUCTION_APP_ORIGIN = 'https://orivenai.com';
+const PRODUCTION_APP_ORIGIN = 'https://joincamo.com';
 function checkoutReturnUrls(env) {
   const e = env || process.env;
   let base = String(e.FRONTEND_URL || '').trim().replace(/\/+$/, '');
@@ -113,7 +113,7 @@ async function _closeOpenCheckouts(userId) {
 // price is remembered for 10 minutes.
 // Returns { priceId, productId }.
 const _verified = new Map(); // priceId -> { at, productId }
-const PRICE_UNAVAILABLE = 'Payments for this plan aren’t available right now. Nothing was charged — please try again later or contact contact@orivenai.com.';
+const PRICE_UNAVAILABLE = 'Payments for this plan aren’t available right now. Nothing was charged — please try again later or contact support@joincamo.com.';
 
 // The account's default tax behaviour ('inclusive' | 'exclusive' |
 // 'inferred_by_currency' | null), read once per 10 minutes; null when it
@@ -385,7 +385,7 @@ async function createCheckout({ user, planId, successUrl, cancelUrl, source }) {
     tax_id_collection: { enabled: true },
     client_reference_id: user.id,
     metadata: meta,
-    payment_intent_data: { metadata: meta, description: 'OrivenAI ' + plan.name + ' (' + durationLabel(plan) + ')' },
+    payment_intent_data: { metadata: meta, description: 'CAMO ' + plan.name + ' (' + durationLabel(plan) + ')' },
     success_url: successUrl,
     cancel_url: cancelUrl,
   };

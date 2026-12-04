@@ -877,7 +877,7 @@ function _ensureProfileOnce(user) {
 //                           needs a signed-in user), signed-in but unpaid → 403.
 
 // ── Access: one time-based rule behind every gate ─────────────────
-// OrivenAI is paid-only: an account has access while profiles.
+// CAMO is paid-only: an account has access while profiles.
 // access_expires_at lies in the future (services/pricing.js hasAccess) —
 // set by a confirmed purchase (fulfill_purchase) or, for legacy monthly
 // subscribers, by their paid billing period. The status label alone never
@@ -974,7 +974,7 @@ function _verificationEmailHtml(firstName, verifyUrl) {
     <div style="padding:20px 40px;border-top:1px solid #F0EDE8">
       <p style="margin:0;font-size:12px;color:#999;line-height:1.6">
         If you didn't create a CAMO account, you can safely ignore this email.<br>
-        Questions? <a href="mailto:contact@orivenai.com" style="color:#555">contact@orivenai.com</a>
+        Questions? <a href="mailto:support@joincamo.com" style="color:#555">support@joincamo.com</a>
       </p>
     </div>
   </div>
@@ -1580,7 +1580,7 @@ app.post('/api/generate-image', requireSubOrFree, paidActions.laneGuard('image')
   // stays unbilled just like the identical guard on every other route below.
   let reservation;
   // The free first-ad image (services/firstAd.js) is retired with the free
-  // tier: OrivenAI is paid-only, every image is charged.
+  // tier: CAMO is paid-only, every image is charged.
   const firstAdClaim = null;
   if (firstAdClaim) {
     paidActions.attachReservation(firstAdClaim);
@@ -1664,7 +1664,7 @@ app.post('/api/generate-image', requireSubOrFree, paidActions.laneGuard('image')
   try {
     const providerImage = await _aimlImage('visuals', finalPrompt, { aspect_ratio: _sizeToRatio(resolvedSize) });
     console.log('[Image] AIML â†’ image ready');
-    // Stored in OrivenAI's own storage, so publishing later never depends
+    // Stored in CAMO's own storage, so publishing later never depends
     // on a provider URL that may expire (falls back to the provider URL).
     const imageUrl = await _persistGeneratedImage(req.user && req.user.id, providerImage);
     _recordCreativeAsset(req.user && req.user.id, { kind: imageType || 'image', title: prompt.slice(0, 80), content: { url: imageUrl }, source_route: '/api/generate-image' });
@@ -2261,7 +2261,7 @@ app.post('/api/create-checkout-session', async (req, res) => {
       user, planId: plan, source: (req.body && req.body.source) || null,
       // session_id lets the app confirm this payment directly
       // (/api/billing/sync-checkout) even if a webhook is delayed. Always the
-      // app (https://orivenai.com/app in production), never the API host.
+      // app (https://joincamo.com/app in production), never the API host.
       ...purchases.checkoutReturnUrls(),
     });
     onboarding.recordEvent({ name: 'checkout_started', userId: user.id, props: { plan } });
@@ -2274,7 +2274,7 @@ app.post('/api/create-checkout-session', async (req, res) => {
 });
 
 // ── POST /api/select-free-plan: retired ──
-// OrivenAI is paid-only; there is no free plan to choose any more.
+// CAMO is paid-only; there is no free plan to choose any more.
 app.post('/api/select-free-plan', (req, res) => {
   res.status(410).json({ error: 'There is no free plan. Choose one of the plans to start.', code: 'FREE_PLAN_RETIRED' });
 });
@@ -2441,7 +2441,7 @@ app.post('/api/schedule-plan-change', requireSubscription, async (req, res) => {
       const existing = await stripe.subscriptions.retrieve(subId);
       if (profile.stripe_customer_id && existing.customer !== profile.stripe_customer_id) {
         console.error('[SchedulePlan] Subscription/customer mismatch for user', user.id);
-        return res.status(409).json({ error: 'We could not verify this subscription. Please contact contact@orivenai.com.', code: 'SUBSCRIPTION_MISMATCH' });
+        return res.status(409).json({ error: 'We could not verify this subscription. Please contact support@joincamo.com.', code: 'SUBSCRIPTION_MISMATCH' });
       }
       if (!['active', 'trialing', 'past_due'].includes(existing.status)) {
         return res.status(409).json({ error: 'This subscription is no longer active, so there is nothing to cancel.', code: 'SUBSCRIPTION_NOT_ACTIVE' });
@@ -2485,7 +2485,7 @@ app.post('/api/schedule-plan-change', requireSubscription, async (req, res) => {
 
   if (!subId) {
     // A paid plan with no Stripe subscription (granted manually by
-    // OrivenAI). Switching to another paid plan means paying for it, so it
+    // CAMO). Switching to another paid plan means paying for it, so it
     // goes through Checkout — never a direct DB change with free credits.
     return res.json({ requiresCheckout: true });
   }
@@ -2497,7 +2497,7 @@ app.post('/api/schedule-plan-change', requireSubscription, async (req, res) => {
     const sub = await stripe.subscriptions.retrieve(subId);
     if (profile.stripe_customer_id && sub.customer !== profile.stripe_customer_id) {
       console.error('[SchedulePlan] Subscription/customer mismatch for user', user.id);
-      return res.status(409).json({ error: 'We could not verify this subscription. Please contact contact@orivenai.com.', code: 'SUBSCRIPTION_MISMATCH' });
+      return res.status(409).json({ error: 'We could not verify this subscription. Please contact support@joincamo.com.', code: 'SUBSCRIPTION_MISMATCH' });
     }
     if (!stripeBilling.ACTIVE.includes(sub.status)) {
       return res.status(409).json({ error: 'Your subscription has an open payment issue. Update your payment method in Manage Subscription first.', code: 'SUBSCRIPTION_NOT_ACTIVE' });
@@ -2579,7 +2579,7 @@ app.post('/api/cancel-plan-change', requireSubscription, async (req, res) => {
       const owned = await stripe.subscriptions.retrieve(profile.stripe_subscription_id);
       if (profile.stripe_customer_id && owned.customer !== profile.stripe_customer_id) {
         console.error('[CancelPlanChange] Subscription/customer mismatch for user', user.id);
-        return res.status(409).json({ error: 'We could not verify this subscription. Please contact contact@orivenai.com.', code: 'SUBSCRIPTION_MISMATCH' });
+        return res.status(409).json({ error: 'We could not verify this subscription. Please contact support@joincamo.com.', code: 'SUBSCRIPTION_MISMATCH' });
       }
     } catch (err) {
       console.error('[CancelPlanChange] Could not verify subscription:', err.message);
@@ -2779,7 +2779,7 @@ app.patch('/api/profile/timezone', async (req, res) => {
 //   GET  /api/support/messages             the caller's own thread; marks the
 //                                          team's replies read
 //   POST /api/support/messages             append a message; notifies the team
-//                                          (contact@orivenai.com) by email
+//                                          (support@joincamo.com) by email
 //   GET  /api/support/admin/threads        admins: every thread, newest first
 //   GET  /api/support/admin/threads/:uid   admins: one thread
 //   POST /api/support/admin-reply          admins: reply; the customer gets an
@@ -2821,7 +2821,7 @@ app.post('/api/support/messages', requireEntitlement('prioritySupport'), async (
       const who = (profile && profile.email) || req.user.id;
       _smtpTransporter().sendMail({
         from:    process.env.SMTP_FROM || `CAMO <${process.env.SMTP_USER}>`,
-        to:      'contact@orivenai.com',
+        to:      'support@joincamo.com',
         subject: `[Priority Support] New message from ${who}`,
         text:    `${who} (paid plan) sent a Priority Support message:\n\n${body}\n\nReply from the support admin page: ${String(FRONTEND_URL).replace(/\/+$/, '')}/admin/support/`,
       }).catch((e) => console.warn('[Support] Notification email failed:', e.message));
@@ -3253,7 +3253,7 @@ app.post('/api/generate-ugc-video', requireSubOrFree, paidActions.laneGuard('vid
 
   const { script } = req.body || {};
   if (!script || !script.trim()) return res.status(400).json({ error: 'Script is required' });
-  // Create 2.0 — refuse a campaign video for a platform OrivenAI can't
+  // Create 2.0 — refuse a campaign video for a platform CAMO can't
   // publish video to (Meta, Google), before any credit is reserved.
   const adCtx = req.body.adContext;
   if (adCtx && typeof adCtx === 'object' && adCtx.platform && !createCompat.platformSupportsFormat(adCtx.platform, 'video')) {
@@ -3900,7 +3900,7 @@ app.post('/api/creative/campaign-suite', requireSubIfAuthed, paidActions.laneGua
 // deterministic file upload, not a generation route, so it deliberately
 // does not go through creditManager or any AIML provider call. The
 // campaign RECORD itself needs no new table â€” it lives in the same
-// client-side localStorage array (_campaigns[]) every OrivenAI-generated
+// client-side localStorage array (_campaigns[]) every CAMO-generated
 // campaign already uses; this endpoint exists only because the actual
 // creative FILE can't safely live in localStorage (browser storage-quota
 // risk). See docs/migrations/2026-09-manual-campaigns-creative-bucket.sql
@@ -3988,7 +3988,7 @@ app.post('/api/manual-campaigns/upload-creative', async (req, res) => {
 
 // ══════════════════════════════════════════════════════════════════════
 // Durable Campaigns (Task 3 Part 2) — the first server-side, cross-device
-// persistent representation of an OrivenAI campaign. Depends on the
+// persistent representation of a CAMO campaign. Depends on the
 // `campaigns` table created by docs/migrations/2026-09-campaigns-durable-
 // persistence.sql, which has NOT been applied to the live Supabase project
 // as of writing this (no DDL-execution mechanism exists in this
@@ -3999,7 +3999,7 @@ app.post('/api/manual-campaigns/upload-creative', async (req, res) => {
 //
 // Design: this does NOT replace the Campaigns page's own live provider
 // reads (unchanged, still the authoritative source for real performance).
-// This table is OrivenAI's own workflow memory — drafts, launch mapping,
+// This table is CAMO's own workflow memory — drafts, launch mapping,
 // manually-tracked campaigns, and a normalized copy of imported campaigns —
 // exactly the scope the Task 3 audit identified as missing.
 //
@@ -4142,7 +4142,7 @@ app.patch('/api/campaigns/:id', async (req, res) => {
 });
 
 // Soft-delete only — never touches the real provider campaign (this row is
-// OrivenAI's own record of it, not the campaign itself). Real platform
+// CAMO's own record of it, not the campaign itself). Real platform
 // deletion, where supported, already exists as its own per-platform route
 // and is untouched by this.
 app.delete('/api/campaigns/:id', async (req, res) => {
@@ -5431,7 +5431,7 @@ Rules:
 // real visit that never happened (see the Sources panel redesign note
 // below, and RESEARCH_EVIDENCE_SOURCE_IDS being intentionally always []).
 // Official tools the user can open to see live ads themselves. Never queried
-// by OrivenAI (queried:false) — shown in Sources as "check it yourself".
+// by CAMO (queried:false) — shown in Sources as "check it yourself".
 const RESEARCH_SOURCE_LINKS = Object.freeze([
   { id: 'ref-meta', title: 'Meta Ad Library', url: 'https://www.facebook.com/ads/library/', domain: 'facebook.com', sourceType: 'reference_tool', queried: false },
   { id: 'ref-google', title: 'Google Ads Transparency Center', url: 'https://adstransparency.google.com/', domain: 'adstransparency.google.com', sourceType: 'reference_tool', queried: false },
@@ -6824,7 +6824,7 @@ ${platformRules}
 // user credits for work that never happened.
 function _isProviderUnavailable(err) {
   if (!err) return false;
-  // OrivenAI's own provider account can't serve the request (no balance,
+  // CAMO's own provider account can't serve the request (no balance,
   // quota exhausted, key rejected — tagged in providers/aimlProvider.js),
   // or the provider couldn't be reached at all after retries (network
   // error: retryable, no HTTP status). Neither is the user's fault, so both
@@ -6995,8 +6995,8 @@ Reply ONLY with valid JSON array (no markdown, no extra text):
   }
 });
 
-// ── Oriven AI Chat ─────────────────────────────────────────────
-// Used by: the "Oriven AI" panel in Ads Manager (orvAiSend, app.html)
+// ── CAMO Chat ─────────────────────────────────────────────
+// Used by: the "CAMO" panel in Ads Manager (orvAiSend, app.html)
 // Receives: { message, context: { page, googleAccount, metaAccount }, brandCore, history }
 // Returns: { reply }
 app.post('/api/ai/chat', requireSubIfAuthed, paidActions.laneGuard('chat'), async (req, res) => {
@@ -7220,14 +7220,14 @@ app.post('/api/ai/chat', requireSubIfAuthed, paidActions.laneGuard('chat'), asyn
   }
 
   // Support / contact — the only facts the assistant may state. Every paid
-  // plan includes Priority Support: an in-app message thread to the OrivenAI
+  // plan includes Priority Support: an in-app message thread to the CAMO
   // team (Settings → Subscription), stored in support_messages; replies
   // appear in that thread. No response times or other guarantees exist, so
   // none are stated.
   const hasPrioritySupport = planEntitlements.hasEntitlement(req.subscriptionStatus, 'prioritySupport');
-  const supportSection = `\n\nSUPPORT AND CONTACT: The official CAMO contact address is contact@orivenai.com — for support, billing, subscription, account or general questions. When the user asks how to contact CAMO, support or billing, give that exact address.${hasPrioritySupport
-    ? ' This user\'s plan includes Priority Support: they can message the CAMO team from Settings → Subscription → Priority Support (replies appear in that thread), or email contact@orivenai.com.'
-    : ' Priority Support (an in-app message thread to the CAMO team, in Settings → Subscription) is included in every CAMO plan; anyone can email contact@orivenai.com.'} Never promise response times, 24/7 availability, phone support, live chat, a dedicated account manager or any other support guarantee. You cannot send emails or open tickets yourself.`;
+  const supportSection = `\n\nSUPPORT AND CONTACT: The official CAMO contact address is support@joincamo.com — for support, billing, subscription, account or general questions. When the user asks how to contact CAMO, support or billing, give that exact address.${hasPrioritySupport
+    ? ' This user\'s plan includes Priority Support: they can message the CAMO team from Settings → Subscription → Priority Support (replies appear in that thread), or email support@joincamo.com.'
+    : ' Priority Support (an in-app message thread to the CAMO team, in Settings → Subscription) is included in every CAMO plan; anyone can email support@joincamo.com.'} Never promise response times, 24/7 availability, phone support, live chat, a dedicated account manager or any other support guarantee. You cannot send emails or open tickets yourself.`;
 
   // Research follow-ups (Research page, mode:'research-followup') answer from
   // the market map only: no tools are offered and exactly one model call is
@@ -7434,7 +7434,7 @@ function _parseToolIntent(raw) {
   return null;
 }
 
-// ── Oriven AI — execute a confirmed action ─────────────────────
+// ── CAMO — execute a confirmed action ─────────────────────
 // Used by: action-card "Apply" button (orvAiApplyAction, app.html)
 // Receives: { actionId }   Returns: { message } | { error }
 app.post('/api/ai/execute', requireSubIfAuthed, async (req, res) => {
@@ -7530,7 +7530,7 @@ const _automationsKilled = () => String(process.env.AUTOMATIONS_KILL_SWITCH || '
 const _automations = require('./routes/automationRoutes')(app, {
   supabaseAdmin, requireAutopilotAccess, paidActions, creditManager,
   sender: emailSender, templates: require('./services/email/templates'), lifecycle: emailLifecycle,
-  appUrl: () => (process.env.FRONTEND_URL ? String(process.env.FRONTEND_URL).replace(/\/$/, '') + '/app' : 'https://orivenai.com/app'),
+  appUrl: () => (process.env.FRONTEND_URL ? String(process.env.FRONTEND_URL).replace(/\/$/, '') + '/app' : 'https://joincamo.com/app'),
   apiUrl: () => (process.env.PUBLIC_API_URL || 'https://oriven-backand-clean.onrender.com').replace(/\/$/, ''),
   killSwitch: _automationsKilled,
   backgroundJobs: () => BACKGROUND_JOBS_ENABLED,
@@ -12290,7 +12290,7 @@ app.post('/api/snapchat/active-account', async (req, res) => {
 
 // POST /api/snapchat/public-profile { profile_id } — the Public Profile Snap
 // Ads run under (shown on the ad; Snap marks it required for Snap Ad
-// creatives). With only the snapchat-marketing-api scope OrivenAI can't list
+// creatives). With only the snapchat-marketing-api scope CAMO can't list
 // profiles (Snap's Public Profile API is allow-listed), so the advertiser
 // pastes the id from Snap Business Manager → Public Profiles. Empty clears it.
 const _SNAP_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -12310,7 +12310,7 @@ app.post('/api/snapchat/public-profile', async (req, res) => {
   } catch (err) { _snapError(res, 'public-profile', err); }
 });
 
-// POST /api/snapchat/disconnect — removes OrivenAI's stored tokens. Snap
+// POST /api/snapchat/disconnect — removes CAMO's stored tokens. Snap
 // documents no token-revoke endpoint; the advertiser can also remove the app
 // in Snap Business Manager.
 app.post('/api/snapchat/disconnect', async (req, res) => {
@@ -12350,7 +12350,7 @@ app.get('/api/snapchat/campaigns', async (req, res) => {
 // their own totals (Snap's per-campaign breakdown), plus a daily series when
 // ?series=1. Spend is Snap's micro-currency converted to the account currency;
 // clicks are swipe-ups. Conversions are not reported (no Snap Pixel setup in
-// OrivenAI yet) — null, never 0.
+// CAMO yet) — null, never 0.
 app.get('/api/snapchat/overview', async (req, res) => {
   try {
     const user = await getUserFromToken(req);
@@ -13410,7 +13410,7 @@ function _buildGadsPolicyErrorPayload(findings) {
 // slash or hostname casing) -- the exact trimmed input string is what's
 // returned and what reaches Google, byte-for-byte.
 //
-// A bare domain ("orivenai.com", no scheme) is rejected with a clear 400
+// A bare domain ("joincamo.com", no scheme) is rejected with a clear 400
 // rather than silently guessing "the user meant https://...". That guess
 // IS made elsewhere in this file (POST /api/business/website/refresh,
 // an unrelated AI website-analysis feature) but nowhere in the Google Ads
@@ -15837,7 +15837,7 @@ app.post('/api/onboarding/plan', async (req, res) => {
 // changed. Paid access required; costs FEATURE_COSTS.plan_generation, refunded
 // when the new plan can't be written. The current plan stays until the new
 // one is ready (onboardingFlow.regeneratePlan). 202; the client polls GET plan.
-// Context: what the owner saved in OrivenAI (titles and names only).
+// Context: what the owner saved in CAMO (titles and names only).
 async function _planContext(userId) {
   const rows = async (q) => { try { const { data } = await q; return Array.isArray(data) ? data : []; } catch (_) { return []; } };
   const [research, audiences, competitors, campaigns] = await Promise.all([
@@ -16045,7 +16045,7 @@ app.get('/api/admin/analytics', async (req, res) => {
 // phrase and the reviewed eligible count. No job sends campaigns by itself.
 const _campaigns = require('./services/email/campaigns').createCampaigns({
   db: supabaseAdmin, sender: emailSender, templates: emailTemplates, lifecycle: emailLifecycle,
-  appUrl: () => (process.env.FRONTEND_URL ? String(process.env.FRONTEND_URL).replace(/\/$/, '') + '/app' : 'https://orivenai.com/app'),
+  appUrl: () => (process.env.FRONTEND_URL ? String(process.env.FRONTEND_URL).replace(/\/$/, '') + '/app' : 'https://joincamo.com/app'),
   log: (m) => console.log(m),
 });
 function _campaignRoute(fn) {
@@ -16144,7 +16144,7 @@ function _unsubPage(title, text) {
     `<body style="margin:0;background:#F6F3EE;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;color:#18181A">` +
     `<div style="max-width:480px;margin:72px auto;padding:32px 28px;background:#fff;border:1px solid #E7E1D8;border-radius:16px">` +
     `<h1 style="margin:0 0 12px;font-family:Georgia,serif;font-weight:400;font-size:26px">${title}</h1><p style="margin:0;font-size:15px;line-height:1.6;color:#6B6B6B">${text}</p>` +
-    `<p style="margin:20px 0 0"><a href="https://orivenai.com/app" style="color:#18181A">Open CAMO</a></p></div></body></html>`;
+    `<p style="margin:20px 0 0"><a href="https://joincamo.com/app" style="color:#18181A">Open CAMO</a></p></div></body></html>`;
 }
 async function _unsubscribe(req, res, html) {
   const u = String((req.query && req.query.u) || ''), t = String((req.query && req.query.t) || '');
@@ -17313,7 +17313,7 @@ const _weeklyReports = require('./services/weeklyReport/runner').createRunner({
     log: (m) => console.warn(m),
   }).collect,
   aiCall: (system, user, opts) => _aimlText('weekly-report', system, user, opts),
-  appUrl: () => (process.env.FRONTEND_URL ? String(process.env.FRONTEND_URL).replace(/\/$/, '') + '/app' : 'https://orivenai.com/app'),
+  appUrl: () => (process.env.FRONTEND_URL ? String(process.env.FRONTEND_URL).replace(/\/$/, '') + '/app' : 'https://joincamo.com/app'),
   apiUrl: () => (process.env.PUBLIC_API_URL || 'https://oriven-backand-clean.onrender.com').replace(/\/$/, ''),
   log: (m) => console.warn(m),
 });

@@ -192,8 +192,8 @@ function tiktokCtaType(ctaText) {
 // than bidding strategy for this channel type.
 // ── Google Ads — Display campaign bidding per goal (responsive display ads) ──
 // Display supports Maximize conversions and Maximize clicks (target spend).
-// Awareness isn't offered for Display in OrivenAI (its CPM strategies need a
-// bid amount OrivenAI doesn't ask for) — Demand Gen or Performance Max cover it.
+// Awareness isn't offered for Display in CAMO (its CPM strategies need a
+// bid amount CAMO doesn't ask for) — Demand Gen or Performance Max cover it.
 const GOOGLE_DISPLAY_GOAL_CONFIG = {
   Sales:   { biddingField: 'maximizeConversions', biddingValue: {}, label: 'Display — Sales' },
   Leads:   { biddingField: 'maximizeConversions', biddingValue: {}, label: 'Display — Leads' },

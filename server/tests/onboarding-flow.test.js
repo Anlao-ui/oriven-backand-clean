@@ -366,10 +366,10 @@ const ANSWERS = {
   const s11 = r.body.phases && r.body.phases[0].steps[0];
   check('6e.1 steps come from the plan’s roadmap: 4 weekly phases, 12 in-app tasks, none done; each with its page, button and how it completes', r.status === 200 && r.body.locked === false && r.body.phases.length === 4 && r.body.total === 12 && r.body.completed === 0 && r.body.phases[0].phase === 'Week 1' && new Set(allIds).size === 12
     && s11.action === 'create_ad_copy' && s11.page === 'create' && s11.button === 'Open Create' && s11.verify === 'auto' && !!s11.why && !!s11.what && r.body.phases[0].steps[2].verify === 'manual', r.body);
-  // A task OrivenAI can't see (reviewing results) is confirmed by hand.
+  // A task CAMO can't see (reviewing results) is confirmed by hand.
   r = await call('POST', '/api/onboarding/progress', A, { stepId: 'p1-a3', done: true });
   const doneAt = r.body.phases && r.body.phases[0].steps[2].doneAt;
-  check('6e.2 ticking a task OrivenAI can’t verify stores it', r.status === 200 && r.body.completed === 1 && r.body.phases[0].steps[2].done === true && !!doneAt && sess('obA').progress.done['p1-a3'] === doneAt);
+  check('6e.2 ticking a task CAMO can’t verify stores it', r.status === 200 && r.body.completed === 1 && r.body.phases[0].steps[2].done === true && !!doneAt && sess('obA').progress.done['p1-a3'] === doneAt);
   r = await call('GET', '/api/onboarding/progress', A);
   check('6e.3 …and it stays done on the next visit', r.body.completed === 1 && r.body.phases[0].steps[2].done === true && r.body.phases[0].steps[2].doneAt === doneAt);
   await call('POST', '/api/onboarding/progress', A, { stepId: 'p1-a3', done: true });
