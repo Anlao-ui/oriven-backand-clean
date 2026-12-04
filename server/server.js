@@ -116,9 +116,10 @@ const stripe    = new Stripe(process.env.STRIPE_SECRET_KEY            || 'missin
 // (e.g. https://oriven-backand-clean.onrender.com). That URL serves the NEW app.html
 // at /app, so it is always the correct redirect target after OAuth.
 // Override with FRONTEND_URL in the Render dashboard if you move to a custom domain.
-const FRONTEND_URL = process.env.FRONTEND_URL
+// Trailing slashes are dropped so `${FRONTEND_URL}/app` never becomes "//app".
+const FRONTEND_URL = String(process.env.FRONTEND_URL
   || process.env.RENDER_EXTERNAL_URL   // Render injects this automatically
-  || 'http://localhost:5500';
+  || 'http://localhost:5500').trim().replace(/\/+$/, '');
 const SMTP_HOST    = process.env.SMTP_HOST    || 'smtp-mail.outlook.com';
 const SMTP_PORT    = parseInt(process.env.SMTP_PORT || '587', 10);
 
