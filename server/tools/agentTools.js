@@ -46,7 +46,7 @@ const { PAGES } = require('../services/pageKeys');
 
 toolRouter.register({
   name: 'open_page',
-  description: 'Offer the user a button that opens a page in CHAMO (use when they need to do something there themselves, e.g. connect an ad account or publish in Launch). Free.',
+  description: 'Offer the user a button that opens a page in CAMO (use when they need to do something there themselves, e.g. connect an ad account or publish in Launch). Free.',
   params: `{ page: ${Object.keys(PAGES).map((k) => '"' + k + '"').join('|')} }`,
   requiresConfirmation: false,
   resolve: (params) => {
@@ -72,7 +72,7 @@ toolRouter.register({
 
 toolRouter.register({
   name: 'list_campaigns',
-  description: 'List the user’s campaigns saved in CHAMO (drafts, published, live) with platform and status. Free. Use before improving or discussing "my campaigns".',
+  description: 'List the user’s campaigns saved in CAMO (drafts, published, live) with platform and status. Free. Use before improving or discussing "my campaigns".',
   params: '{ status?: "draft"|"published"|"active"|"paused" }',
   requiresConfirmation: false,
   resolve: (params) => ({ status: _str(params.status, 20).toLowerCase() || null }),

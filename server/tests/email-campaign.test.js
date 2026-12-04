@@ -49,17 +49,17 @@ H.net.handler = async (url, opts) => {
   // ── A. The email ───────────────────────────────────────────────
   log('\nA. Email content and rendering');
   const e = T.render('campaign_access_plans', {}, { appUrl: 'https://orivenai.com/app', unsubscribeUrl: 'https://x/unsub', postalAddress: 'OrivenAI · Street' });
-  check('subject', e.subject === 'Ready to do more with CHAMO?');
+  check('subject', e.subject === 'Ready to do more with CAMO?');
   check('preview text', e.html.includes('The full advertising workflow, from €17 for 14 days.'));
   check('marketing category (needs consent + unsubscribe)', e.category === 'marketing');
-  check('footer names where consent came from (Settings)', e.html.includes('because you turned on marketing emails in your CHAMO settings'));
+  check('footer names where consent came from (Settings)', e.html.includes('because you turned on marketing emails in your CAMO settings'));
   check('every plan with price, period and credits from services/pricing.js', ['Flex · €17 · 14 days · 1,050 credits', 'Monthly · €29 · 1 month · 1,750 credits', 'Quarterly · €78 · 3 months · 4,800 credits', 'Semi-Annual · €143 · 6 months · 8,850 credits', 'Annual · €245 · 12 months · 15,000 credits'].every((t) => e.html.includes(t)) && T.PLAN_INTRO.monthly.price === '€29' && T.PLAN_INTRO.monthly.credits === 1750);
   check('says prices exclude VAT (added at checkout) and nothing renews automatically', e.html.includes('prices excl. VAT, added at checkout') && !/include VAT/i.test(e.html) && e.html.includes('nothing renews automatically'));
   check('no retired plan names or Free wording', !/Starter|Free account|€9\.95/.test(e.html + e.text));
   check('benefits: full workflow, research, create, launch, Automations', ['full advertising workflow', 'research your market, create advertising content, launch campaigns and manage them with Automations'].every((s) => e.html.includes(s)));
-  check('the copy, in order', ['Hi there,', 'You’ve already taken the first step by joining CHAMO.', 'CHAMO gives you the full advertising workflow', 'Every plan includes every feature.', 'The CHAMO Team'].every((t, i, a) => e.html.indexOf(t) >= 0 && (i === 0 || e.html.indexOf(t) > e.html.indexOf(a[i - 1]))));
+  check('the copy, in order', ['Hi there,', 'You’ve already taken the first step by joining CAMO.', 'CAMO gives you the full advertising workflow', 'Every plan includes every feature.', 'The CAMO Team'].every((t, i, a) => e.html.indexOf(t) >= 0 && (i === 0 || e.html.indexOf(t) > e.html.indexOf(a[i - 1]))));
   check('CTA "See the plans" → https://orivenai.com/app?plans=1 (opens the in-app plans)', /href="https:\/\/orivenai\.com\/app\?plans=1"[^>]*>See the plans/.test(e.html));
-  check('light CHAMO design: purple action, green accent; mobile rules; table layout', e.html.includes('background:#FFFFFF') && e.html.includes('#7041C8') && e.html.includes('#269B62') && /max-width:620px/.test(e.html) && /role="presentation"/.test(e.html) && /color-scheme" content="light"/.test(e.html));
+  check('light CAMO design: purple action, green accent; mobile rules; table layout', e.html.includes('background:#FFFFFF') && e.html.includes('#7041C8') && e.html.includes('#269B62') && /max-width:620px/.test(e.html) && /role="presentation"/.test(e.html) && /color-scheme" content="light"/.test(e.html));
   check('unsubscribe link + "account and billing emails still reach you" + postal address', e.html.includes('https://x/unsub') && e.html.includes('Account and billing emails will still reach you') && e.html.includes('OrivenAI · Street'));
   check('plain-text version with CTA and unsubscribe', e.text.includes('See the plans: https://orivenai.com/app?plans=1') && e.text.includes('Unsubscribe: https://x/unsub'));
   check('not aggressive: no urgency words', !/hurry|last chance|limited time|act now|expires/i.test(e.html));
@@ -73,7 +73,7 @@ H.net.handler = async (url, opts) => {
   check('admin: campaign listed, not approved, mode off', r.status === 200 && r.body.campaigns[0].id === CID && r.body.campaigns[0].approved === false && r.body.mode === 'off');
   check('unknown campaign → 404', (await A('GET', '/nope/audience')).status === 404);
   r = await A('GET', '/' + CID + '/preview');
-  check('preview returns the rendered email', r.status === 200 && r.body.subject === 'Ready to do more with CHAMO?' && /See the plans/.test(r.body.html) && r.body.ctaUrl === 'https://orivenai.com/app?plans=1');
+  check('preview returns the rendered email', r.status === 200 && r.body.subject === 'Ready to do more with CAMO?' && /See the plans/.test(r.body.html) && r.body.ctaUrl === 'https://orivenai.com/app?plans=1');
 
   // ── C. Audience ────────────────────────────────────────────────
   log('\nC. Audience: Free + explicit consent only');
@@ -133,7 +133,7 @@ H.net.handler = async (url, opts) => {
   check('two overlapping sends → each account still gets ONE email', live.length === 2 && new Set(live.map((m) => m.to)).size === 2 && (s1.body.sent || 0) + (s2.body.sent || 0) === 1, { s1: s1.body, s2: s2.body });
   check('live recipients are exactly the eligible accounts', JSON.stringify(live.map((m) => m.to).sort()) === JSON.stringify(['u1@example.invalid', 'u2@example.invalid']));
   check('no paid, unconsented, unsubscribed, suppressed or recently-mailed account received anything', !resend.some((m) => /u(3|4|5|7|8|9|10|11|12|13|14|15)@/.test(m.to)));
-  check('real subject (no test marker) + List-Unsubscribe one-click', live.every((m) => m.subject === 'Ready to do more with CHAMO?' && /\/api\/email\/unsubscribe\?u=/.test(m.headers['List-Unsubscribe']) && m.headers['List-Unsubscribe-Post'] === 'List-Unsubscribe=One-Click'));
+  check('real subject (no test marker) + List-Unsubscribe one-click', live.every((m) => m.subject === 'Ready to do more with CAMO?' && /\/api\/email\/unsubscribe\?u=/.test(m.headers['List-Unsubscribe']) && m.headers['List-Unsubscribe-Post'] === 'List-Unsubscribe=One-Click'));
   check('each email has its own signed unsubscribe link', live.every((m) => m.html.includes('/api/email/unsubscribe?u=' + (m.to === 'u1@example.invalid' ? uid(1) : uid(2)))));
   check('idempotency key per account and campaign', live.every((m) => /^oriven:live:[0-9a-f-]{36}:campaign:access-plans-2026-11$/.test(m.key)));
   r = await A('POST', '/' + CID + '/send', { confirm: 'SEND ' + CID, expectedEligible: 0 });

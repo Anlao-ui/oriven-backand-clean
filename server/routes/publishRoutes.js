@@ -177,14 +177,14 @@ module.exports = function registerPublishRoutes(app, d) {
   const LEDGER_REFUSAL = {
     ALREADY_PUBLISHED: (p) => 'This campaign was already published to ' + platformLabel(p) + '. Publishing it again would create a second campaign — duplicate it in Create if you want another.',
     PUBLISH_IN_PROGRESS: () => 'This campaign is already being published — please wait for it to finish.',
-    RESULT_UNCONFIRMED: (p) => 'An earlier publish of this campaign was never confirmed. Check its status first — CHAMO won’t send it to ' + platformLabel(p) + ' again until it knows the first attempt didn’t create it.',
+    RESULT_UNCONFIRMED: (p) => 'An earlier publish of this campaign was never confirmed. Check its status first — CAMO won’t send it to ' + platformLabel(p) + ' again until it knows the first attempt didn’t create it.',
   };
   function refuse(res, platform, code, op) {
     return res.status(409).json({ ok: false, code, error: LEDGER_REFUSAL[code](platform), params: { platform: platformLabel(platform) }, publish: ledger.view(op) });
   }
   function ledgerDown(res, err) {
     console.error('[publish] ledger unavailable:', err && err.message);
-    return res.status(503).json({ ok: false, code: 'PUBLISH_LEDGER_UNAVAILABLE', error: 'Publishing is temporarily unavailable — CHAMO couldn’t record this publish safely. Nothing was sent. Try again in a few minutes.' });
+    return res.status(503).json({ ok: false, code: 'PUBLISH_LEDGER_UNAVAILABLE', error: 'Publishing is temporarily unavailable — CAMO couldn’t record this publish safely. Nothing was sent. Try again in a few minutes.' });
   }
 
   async function prepare(req, res, platform) {
@@ -912,7 +912,7 @@ module.exports = function registerPublishRoutes(app, d) {
       }
       let access;
       try { access = await ACCESS[platform](user); } catch (e) {
-        return res.json({ ok: true, publish: view, manual: true, reason: 'CHAMO can’t reach your ' + platformLabel(platform) + ' account right now, so it can’t check whether the campaign was created.' });
+        return res.json({ ok: true, publish: view, manual: true, reason: 'CAMO can’t reach your ' + platformLabel(platform) + ' account right now, so it can’t check whether the campaign was created.' });
       }
       const acct = accountOf(platform, access);
       if (op.external_account_id && acct.id && op.external_account_id !== acct.id) {
@@ -927,7 +927,7 @@ module.exports = function registerPublishRoutes(app, d) {
         return res.json({ ok: true, publish: ledger.view(r || op), resolvedBy: 'platform' });
       }
       if (found.length === 0) {
-        const r = await ledger.resolve(op, { state: 'failed', error: 'CHAMO checked ' + platformLabel(platform) + ': no campaign named “' + op.campaign_name + '” was created.' });
+        const r = await ledger.resolve(op, { state: 'failed', error: 'CAMO checked ' + platformLabel(platform) + ': no campaign named “' + op.campaign_name + '” was created.' });
         return res.json({ ok: true, publish: ledger.view(r || op), resolvedBy: 'platform' });
       }
       return res.json({ ok: true, publish: view, manual: true, reason: found.length + ' campaigns named “' + op.campaign_name + '” were created around that time. Check them in ' + platformLabel(platform) + ' and delete any duplicate.' });

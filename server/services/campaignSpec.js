@@ -196,7 +196,7 @@ const createCompat = require('./createCompat');
 const _tiktokBlocked = {};
 for (const g of GOALS) if (!createCompat.typeInfo('tiktok').goals.includes(g)) {
   const r = createCompat.REASONS['tiktok_goal_' + g];
-  _tiktokBlocked[g] = r ? (r.message + ' ' + r.suggestion).trim() : 'This goal can’t be published to TikTok by CHAMO yet.';
+  _tiktokBlocked[g] = r ? (r.message + ' ' + r.suggestion).trim() : 'This goal can’t be published to TikTok by CAMO yet.';
 }
 const SUPPORT = {
   meta: { goals: GOALS, video: createCompat.platformSupportsFormat('meta', 'video') },
@@ -740,23 +740,23 @@ function validate(spec, ctx) {
   const pname = { meta: 'Meta', google: 'Google Ads', tiktok: 'TikTok', pinterest: 'Pinterest', snapchat: 'Snapchat' }[p];
 
   // Countries — never a silent default, never "everywhere".
-  if (!spec.targeting.countries.length) add('error', 'targeting.countries', 'country_missing', 'Choose the country or countries to advertise in. Your business profile has no country CHAMO can read, so nothing is assumed.');
+  if (!spec.targeting.countries.length) add('error', 'targeting.countries', 'country_missing', 'Choose the country or countries to advertise in. Your business profile has no country CAMO can read, so nothing is assumed.');
   if (p === 'pinterest') {
     const unsupported = spec.targeting.countries.filter((c) => !(COUNTRY_BY_ISO[c] && COUNTRY_BY_ISO[c].pin));
     if (unsupported.length) add('warning', 'targeting.countries', 'pinterest_market', 'Pinterest ads may not be available in ' + unsupported.map(countryName).join(', ') + '. Pinterest will reject the campaign if so.', { params: { countries: unsupported } });
   }
   if (p === 'tiktok') {
     const noId = spec.targeting.countries.filter((c) => !(COUNTRY_BY_ISO[c] && COUNTRY_BY_ISO[c].geo));
-    if (noId.length) add('error', 'targeting.countries', 'tiktok_location', 'CHAMO can’t target ' + noId.map(countryName).join(', ') + ' on TikTok yet. Choose a different country.', { params: { countries: noId } });
+    if (noId.length) add('error', 'targeting.countries', 'tiktok_location', 'CAMO can’t target ' + noId.map(countryName).join(', ') + ' on TikTok yet. Choose a different country.', { params: { countries: noId } });
   }
   if (spec.targeting.ageMin < 13 || spec.targeting.ageMin > spec.targeting.ageMax || spec.targeting.ageMax > 65 && p === 'meta') add('error', 'targeting.age', 'age_range', 'The age range isn’t valid. Use ages between 18 and 65.');
-  if (spec.targeting.ageMin < 18) add('error', 'targeting.age', 'age_min', 'CHAMO only targets adults (18+).');
+  if (spec.targeting.ageMin < 18) add('error', 'targeting.age', 'age_min', 'CAMO only targets adults (18+).');
 
   // Budget — user-controlled spend.
   if (!spec.budget.amount) {
     add('error', 'budget.amount', 'budget_unconfirmed', spec.budget.suggestion
-      ? 'Confirm the daily budget. The AI suggested about ' + spec.budget.suggestion + ' per day, but CHAMO only spends what you set.'
-      : 'Set a daily budget. CHAMO only spends what you set.',
+      ? 'Confirm the daily budget. The AI suggested about ' + spec.budget.suggestion + ' per day, but CAMO only spends what you set.'
+      : 'Set a daily budget. CAMO only spends what you set.',
       spec.budget.suggestion ? { variant: 'suggested', params: { suggestion: spec.budget.suggestion } } : undefined);
   } else {
     if (p === 'tiktok') {
@@ -778,9 +778,9 @@ function validate(spec, ctx) {
   if (spec.structure && spec.structure.explicit) {
     const L = spec.structure.limits || {};
     const unit = p === 'meta' ? 'ad sets' : p === 'snapchat' ? 'ad squads' : 'ad groups';
-    if (L.groups && spec.adGroups.length > L.groups) add('error', 'adGroups', 'structure_groups', 'This campaign has ' + spec.adGroups.length + ' ' + unit + '; CHAMO publishes at most ' + L.groups + ' per campaign (each is a separate request to ' + pname + '). Split it into two campaigns.', { params: { n: spec.adGroups.length, max: L.groups } });
+    if (L.groups && spec.adGroups.length > L.groups) add('error', 'adGroups', 'structure_groups', 'This campaign has ' + spec.adGroups.length + ' ' + unit + '; CAMO publishes at most ' + L.groups + ' per campaign (each is a separate request to ' + pname + '). Split it into two campaigns.', { params: { n: spec.adGroups.length, max: L.groups } });
     spec.adGroups.forEach((grp, i) => {
-      if (L.ads && grp.ads.length > L.ads) add('error', `adGroups[${i}].ads`, 'structure_ads', grp.name + ' has ' + grp.ads.length + ' ads; the maximum is ' + L.ads + '. ' + (L.src && L.src.ads === 'platform' ? (L.adsNote || '') : 'CHAMO publishes at most ' + L.ads + ' ads per group.'), { params: { group: grp.name, n: grp.ads.length, max: L.ads } });
+      if (L.ads && grp.ads.length > L.ads) add('error', `adGroups[${i}].ads`, 'structure_ads', grp.name + ' has ' + grp.ads.length + ' ads; the maximum is ' + L.ads + '. ' + (L.src && L.src.ads === 'platform' ? (L.adsNote || '') : 'CAMO publishes at most ' + L.ads + ' ads per group.'), { params: { group: grp.name, n: grp.ads.length, max: L.ads } });
     });
   }
 
@@ -789,11 +789,11 @@ function validate(spec, ctx) {
     if (spec.compliance.euTargeted && !(spec.compliance.dsaBeneficiary && spec.compliance.dsaPayor)) add('error', 'compliance.dsa', 'dsa_missing', 'Ads shown in the EU must name who benefits from the ad and who pays for it. Add your business name in your business profile, or set them here.');
     if (spec.tracking.needsConversion) {
       if (opt.pixels && !opt.pixels.length) add('error', 'tracking.pixelId', 'pixel_none', 'This ' + goal + ' campaign optimises for conversions on your website, which needs a Meta Pixel. Add one in Meta Events Manager, or change the objective to Traffic or Awareness.', { params: { goal } });
-      else if (!spec.tracking.pixelId) add('error', 'tracking.pixelId', 'pixel_choose', opt.pixels ? 'Choose which Meta Pixel measures conversions for this campaign.' : 'CHAMO couldn’t check your Meta Pixels. Reconnect Meta and try again.', opt.pixels ? undefined : { variant: 'unchecked' });
+      else if (!spec.tracking.pixelId) add('error', 'tracking.pixelId', 'pixel_choose', opt.pixels ? 'Choose which Meta Pixel measures conversions for this campaign.' : 'CAMO couldn’t check your Meta Pixels. Reconnect Meta and try again.', opt.pixels ? undefined : { variant: 'unchecked' });
       else if (opt.pixels && !opt.pixels.some((x) => x.id === spec.tracking.pixelId)) add('error', 'tracking.pixelId', 'pixel_unknown', 'The selected Meta Pixel isn’t on this ad account anymore. Choose another one.');
     }
     if (!spec.identity.pageId) add('error', 'identity.pageId', 'page_missing', 'Connect a Facebook Page in Connections. Meta ads run under a Page.');
-    if (spec.unsupportedObjective) add('warning', 'campaign.objective', 'objective_unsupported', 'This campaign was made with the “' + spec.unsupportedObjective + '” objective, which CHAMO can’t publish to Meta. It will be published with the standard ' + goal + ' objective.', { params: { objective: spec.unsupportedObjective, goal, platform: 'Meta' } });
+    if (spec.unsupportedObjective) add('warning', 'campaign.objective', 'objective_unsupported', 'This campaign was made with the “' + spec.unsupportedObjective + '” objective, which CAMO can’t publish to Meta. It will be published with the standard ' + goal + ' objective.', { params: { objective: spec.unsupportedObjective, goal, platform: 'Meta' } });
     if (spec.targeting.placement === 'instagram_only' && opt.instagramChecked && !spec.identity.instagramUserId) add('error', 'identity.instagram', 'instagram_missing', 'Instagram-only ads need an Instagram account linked to your Facebook Page. Link one in Meta Business Settings, or use Facebook and Instagram placements.');
     if (spec.creative.format === 'VIDEO') {
       if (spec.creative.videoPending) add('error', 'creative.video', 'video_pending', 'The video for this campaign is still being generated. It can be published once the video is ready.', { variant: 'meta' });
@@ -802,7 +802,7 @@ function validate(spec, ctx) {
         if (!v) { if (!spec.creative.videoPending) add('error', `adGroups[${i}].ads[${j}].video`, 'video_missing', 'Ad ' + (j + 1) + ' in ' + grp.name + ' has no video. Meta video ads need one.', { variant: 'meta', params: { n: j + 1, group: grp.name } }); }
         else if (!/^https?:\/\//i.test(String(v))) add('error', `adGroups[${i}].ads[${j}].video`, 'video_not_online', 'The video isn’t stored online, so Meta can’t fetch it. Upload the video again.', { params: { platform: 'Meta' } });
       }));
-      add('info', 'creative.video', 'meta_video_spec', 'Meta video ads: MP4 or MOV, 1:1, 4:5 or 9:16 work best (16:9 too in feeds). CHAMO uploads the video to your ad account, waits until Meta has processed it and uses Meta’s own thumbnail.');
+      add('info', 'creative.video', 'meta_video_spec', 'Meta video ads: MP4 or MOV, 1:1, 4:5 or 9:16 work best (16:9 too in feeds). CAMO uploads the video to your ad account, waits until Meta has processed it and uses Meta’s own thumbnail.');
     } else if (spec.structure && spec.structure.explicit) {
       spec.adGroups.forEach((grp, i) => grp.ads.forEach((ad, j) => { if (!ad.imageUrl && !spec.creative.imageUrl) add('error', `adGroups[${i}].ads[${j}].image`, 'image_missing', 'Ad ' + (j + 1) + ' in ' + grp.name + ' has no image. Meta image ads need one.', { variant: 'meta', params: { n: j + 1, group: grp.name } }); }));
     } else if (!spec.creative.imageUrl) add('error', 'creative.image', 'image_missing', 'Add an image. Meta image ads need one.', { variant: 'meta' });
@@ -817,10 +817,10 @@ function validate(spec, ctx) {
 
   if (p === 'google') {
     const a = spec.assets;
-    if (!SUPPORT.google.types.includes(spec.campaignType)) add('error', 'campaignType', 'google_type', 'This Google campaign type can’t be published by CHAMO.');
+    if (!SUPPORT.google.types.includes(spec.campaignType)) add('error', 'campaignType', 'google_type', 'This Google campaign type can’t be published by CAMO.');
     if (spec.tracking.needsConversion) {
       if (spec.tracking.conversionActions === 0) add('error', 'tracking.conversion', 'google_conversions_none', 'This campaign uses a conversion-based bid strategy, but your Google Ads account has no active conversion action. Set up conversion tracking in Google Ads, or choose Traffic.');
-      else if (spec.tracking.conversionActions == null) add('warning', 'tracking.conversion', 'google_conversions_unknown', 'CHAMO couldn’t check your Google Ads conversion tracking. Without it, a conversion-based bid strategy can’t learn.');
+      else if (spec.tracking.conversionActions == null) add('warning', 'tracking.conversion', 'google_conversions_unknown', 'CAMO couldn’t check your Google Ads conversion tracking. Without it, a conversion-based bid strategy can’t learn.');
     }
     if (spec.campaignType === 'SEARCH') {
       const h = a.headlines.filter((x) => x.length <= G.RSA_HEADLINE), d = a.descriptions.filter((x) => x.length <= G.RSA_DESCRIPTION);
@@ -845,7 +845,7 @@ function validate(spec, ctx) {
         if (!ad.longHeadline || ad.longHeadline.length > G_DISPLAY.LONG) add('error', at + '.longHeadline', 'display_long_headline', who + ' needs a long headline of up to 90 characters.', { params: { n: j + 1, group: grp.name } });
         if (!d.length || ad.descriptions.length > G_DISPLAY.MAX_D) add('error', at + '.descriptions', 'display_descriptions', who + ' needs 1 to 5 descriptions of up to 90 characters.', { params: { n: j + 1, group: grp.name } });
         if (!ad.squareImageUrl) add('error', at + '.image', 'display_square', who + ' needs a square image (1:1, at least 300 × 300).', { params: { n: j + 1, group: grp.name } });
-        if (!ad.landscapeImageUrl) add('error', at + '.landscape', 'display_landscape', who + ' needs a landscape image (1.91:1, at least 600 × 314). CHAMO crops it to the exact ratio.', { params: { n: j + 1, group: grp.name } });
+        if (!ad.landscapeImageUrl) add('error', at + '.landscape', 'display_landscape', who + ' needs a landscape image (1.91:1, at least 600 × 314). CAMO crops it to the exact ratio.', { params: { n: j + 1, group: grp.name } });
       }));
       if (!a.logoUrl) add('info', 'assets.logo', 'display_logo', 'No logo in your business profile: the display ads run without one (a logo is optional for responsive display ads).');
     } else if (spec.creative && spec.creative.format === 'YOUTUBE_VIDEO') {
@@ -859,7 +859,7 @@ function validate(spec, ctx) {
         if (!ad.longHeadlines.some((x) => x.length <= G_DGV.LONG) || ad.longHeadlines.length > G_DGV.MAX) add('error', at + '.longHeadlines', 'dgv_long_headlines', who + ' needs 1 to 5 long headlines of up to 90 characters.', { params: { n: j + 1, group: grp.name } });
         if (!ad.descriptions.some((x) => x.length <= G_DGV.DESCRIPTION) || ad.descriptions.length > G_DGV.MAX) add('error', at + '.descriptions', 'dgv_descriptions', who + ' needs 1 to 5 descriptions of up to 90 characters.', { params: { n: j + 1, group: grp.name } });
       }));
-      add('info', 'creative.video', 'google_video_route', 'Google Video campaigns can’t be created through the Google Ads API, so CHAMO publishes YouTube video ads as a Demand Gen campaign (video responsive ads on YouTube, Discover and Gmail).');
+      add('info', 'creative.video', 'google_video_route', 'Google Video campaigns can’t be created through the Google Ads API, so CAMO publishes YouTube video ads as a Demand Gen campaign (video responsive ads on YouTube, Discover and Gmail).');
     } else {
       if (!a.businessName) add('error', 'assets.businessName', 'business_name_missing', 'Add your company name in your business profile. Google requires a business name for this campaign type.');
       else if (a.businessName.length > G.BUSINESS_NAME) add('warning', 'assets.businessName', 'business_name_long', 'Google shows at most 25 characters of the business name; it will be shortened.');
@@ -870,7 +870,7 @@ function validate(spec, ctx) {
         if (h.length < 3) add('error', 'assets.headlines', 'pmax_headlines', 'Performance Max needs at least 3 headlines of up to 30 characters.');
         if (d.length < 2) add('error', 'assets.descriptions', 'pmax_descriptions', 'Performance Max needs at least 2 descriptions of up to 90 characters.');
         else if (!d.some((x) => x.length <= G.PMAX_SHORT_DESCRIPTION)) add('error', 'assets.descriptions', 'pmax_short_description', 'Performance Max needs one description of up to 60 characters.');
-        if (!a.landscapeImageUrl) add('error', 'assets.landscapeImage', 'landscape_missing', 'Generate a landscape image. Performance Max needs a 1.91:1 marketing image (CHAMO crops it to the exact size).');
+        if (!a.landscapeImageUrl) add('error', 'assets.landscapeImage', 'landscape_missing', 'Generate a landscape image. Performance Max needs a 1.91:1 marketing image (CAMO crops it to the exact size).');
       } else {
         if (!a.headlines.some((x) => x.length <= G.DG_HEADLINE)) add('error', 'assets.headlines', 'dg_headlines', 'Demand Gen needs at least one headline of up to 40 characters.');
         if (!a.descriptions.some((x) => x.length <= G.DG_DESCRIPTION)) add('error', 'assets.descriptions', 'dg_descriptions', 'Demand Gen needs at least one description of up to 90 characters.');
@@ -886,12 +886,12 @@ function validate(spec, ctx) {
       else add('error', 'creative.video', 'tiktok_video', 'TikTok feed ads are videos. Add a video to this campaign (upload one, or generate one) before publishing to TikTok. Single-image ads aren’t shown in the TikTok feed.');
     } else if (!/^https?:\/\//i.test(String(spec.creative.videoUrl || ''))) add('error', 'creative.video', 'video_not_online', 'The video isn’t stored online, so TikTok can’t fetch it. Generate or upload the video again.', { params: { platform: 'TikTok' } });
     if (spec.creative.format === 'VIDEO' && !spec.creative.coverImageUrl) {
-      if (spec.creative.coverFromVideo) add('info', 'creative.cover', 'tiktok_cover_auto', 'No cover image was added, so CHAMO uses the cover frame TikTok takes from your video. Add an image to this campaign if you want a specific cover.');
+      if (spec.creative.coverFromVideo) add('info', 'creative.cover', 'tiktok_cover_auto', 'No cover image was added, so CAMO uses the cover frame TikTok takes from your video. Add an image to this campaign if you want a specific cover.');
       else add('error', 'creative.cover', 'tiktok_cover', 'TikTok video ads need a cover image. Add an image to this campaign.');
     }
-    if (spec.unsupportedObjective) add('warning', 'campaign.objective', 'objective_unsupported', 'This campaign was made with the “' + spec.unsupportedObjective + '” objective, which CHAMO can’t publish to TikTok. It will be published with the standard ' + goal + ' objective.', { params: { objective: spec.unsupportedObjective, goal, platform: 'TikTok' } });
+    if (spec.unsupportedObjective) add('warning', 'campaign.objective', 'objective_unsupported', 'This campaign was made with the “' + spec.unsupportedObjective + '” objective, which CAMO can’t publish to TikTok. It will be published with the standard ' + goal + ' objective.', { params: { objective: spec.unsupportedObjective, goal, platform: 'TikTok' } });
     if (!spec.identity.identityId) add('error', 'identity.tiktok', 'tiktok_identity', 'Choose the TikTok account your ads run under, in Connections → TikTok Ads.');
-    if (spec.identity.identityType === 'BC_AUTH_TT') add('error', 'identity.tiktok', 'tiktok_identity_bc', 'This TikTok identity needs Business Center authorisation, which CHAMO doesn’t support yet. Choose another linked TikTok account.');
+    if (spec.identity.identityType === 'BC_AUTH_TT') add('error', 'identity.tiktok', 'tiktok_identity_bc', 'This TikTok identity needs Business Center authorisation, which CAMO doesn’t support yet. Choose another linked TikTok account.');
     spec.adGroups.forEach((grp, i) => grp.ads.forEach((ad, j) => { if (!ad.adText) add('error', `adGroups[${i}].ads[${j}].adText`, 'copy_missing', 'Ad ' + (j + 1) + ' has no ad text.', { variant: 'tiktok', params: { n: j + 1 } }); }));
     if (spec.structure && spec.structure.explicit && spec.creative.format === 'VIDEO') spec.adGroups.forEach((grp, i) => grp.ads.forEach((ad, j) => { const v = ad.videoUrl || spec.creative.videoUrl; if (!v || !/^https?:\/\//i.test(String(v))) add('error', `adGroups[${i}].ads[${j}].video`, 'video_missing', 'Ad ' + (j + 1) + ' in ' + grp.name + ' has no video (stored online).', { variant: 'tiktok', params: { n: j + 1, group: grp.name } }); }));
     if (spec.campaign.objective === 'VIDEO_VIEWS') add('info', 'campaign.objective', 'tiktok_video_views', 'Video Views: TikTok optimises for video views and charges per view (CPV).');
@@ -900,7 +900,7 @@ function validate(spec, ctx) {
   if (p === 'pinterest') {
     if (spec.tracking.needsConversion) {
       if (opt.conversionTags && !opt.conversionTags.length) add('error', 'tracking.conversionTagId', 'tag_none', 'Pinterest ' + goal + ' campaigns optimise for conversions and need a Pinterest Tag. Add one in Pinterest Ads Manager, or choose Awareness or Traffic.', { params: { goal } });
-      else if (!spec.tracking.conversionTagId) add('error', 'tracking.conversionTagId', 'tag_choose', opt.conversionTags ? 'Choose which Pinterest Tag measures conversions.' : 'CHAMO couldn’t check your Pinterest Tags. Reconnect Pinterest and try again.', opt.conversionTags ? undefined : { variant: 'unchecked' });
+      else if (!spec.tracking.conversionTagId) add('error', 'tracking.conversionTagId', 'tag_choose', opt.conversionTags ? 'Choose which Pinterest Tag measures conversions.' : 'CAMO couldn’t check your Pinterest Tags. Reconnect Pinterest and try again.', opt.conversionTags ? undefined : { variant: 'unchecked' });
     }
     if (spec.creative.wantsVideo && spec.creative.format !== 'VIDEO') {
       if (spec.creative.videoPending) add('error', 'creative.video', 'video_pending', 'This Pin is set to video and the video is still being generated. It can be published once the video is ready.', { variant: 'pinterest' });
@@ -914,8 +914,8 @@ function validate(spec, ctx) {
       else if (ad.pin.titleLong) add('warning', `adGroups[${i}].ads[${j}].title`, 'pin_title_long', 'Pin ' + (j + 1) + ': Pinterest titles are at most 100 characters; it will be shortened.', { params: { n: j + 1 } });
       if (spec.creative.format === 'VIDEO' ? !(ad.videoUrl || spec.creative.videoUrl) : !(ad.imageUrl || spec.creative.imageUrl)) add('error', `adGroups[${i}].ads[${j}].media`, 'pin_media', 'Pin ' + (j + 1) + ' in ' + grp.name + ' needs ' + (spec.creative.format === 'VIDEO' ? 'a video.' : 'an image.'), { variant: spec.creative.format === 'VIDEO' ? 'video' : 'image', params: { n: j + 1, group: grp.name } });
     }));
-    if (!spec.targeting.languages.length) add('info', 'targeting.languages', 'pinterest_language', 'Pinterest shows the ad to everyone in the chosen countries; CHAMO doesn’t send a language restriction to Pinterest.', { variant: 'none' });
-    else add('info', 'targeting.languages', 'pinterest_language', 'Pinterest language targeting isn’t sent by CHAMO; your ad reaches everyone in the chosen countries.');
+    if (!spec.targeting.languages.length) add('info', 'targeting.languages', 'pinterest_language', 'Pinterest shows the ad to everyone in the chosen countries; CAMO doesn’t send a language restriction to Pinterest.', { variant: 'none' });
+    else add('info', 'targeting.languages', 'pinterest_language', 'Pinterest language targeting isn’t sent by CAMO; your ad reaches everyone in the chosen countries.');
   }
 
   if (p === 'snapchat') {
@@ -924,18 +924,18 @@ function validate(spec, ctx) {
       const r = createCompat.REASONS['snapchat_goal_' + goal];
       add('error', 'campaign.goal', 'snapchat_goal', r ? r.message + ' ' + r.suggestion : 'This goal can’t be published to Snapchat yet.', { params: { goal, reason: 'snapchat_goal_' + goal } });
     }
-    if (spec.targeting.countries.length > 1) add('error', 'targeting.countries', 'snapchat_one_country', 'CHAMO publishes a Snapchat campaign to one country at a time. Choose one country, and publish a copy of the campaign for each other country.', { params: { countries: spec.targeting.countries.slice() } });
+    if (spec.targeting.countries.length > 1) add('error', 'targeting.countries', 'snapchat_one_country', 'CAMO publishes a Snapchat campaign to one country at a time. Choose one country, and publish a copy of the campaign for each other country.', { params: { countries: spec.targeting.countries.slice() } });
     if (spec.targeting.ageMin > L.MIN_AGE_MAX) add('error', 'targeting.age', 'snapchat_age_min', 'Snapchat’s minimum target age can be at most ' + L.MIN_AGE_MAX + '. Lower the youngest age.', { params: { max: L.MIN_AGE_MAX } });
-    else if (spec.targeting.ageMax >= L.MAX_AGE_CAP) add('info', 'targeting.age', 'snapchat_age_open', 'Snapchat’s oldest age setting is ' + L.MAX_AGE_CAP + ', so CHAMO sends no upper age limit: the ad reaches everyone ' + spec.targeting.ageMin + ' and older.', { params: { min: spec.targeting.ageMin, cap: L.MAX_AGE_CAP } });
+    else if (spec.targeting.ageMax >= L.MAX_AGE_CAP) add('info', 'targeting.age', 'snapchat_age_open', 'Snapchat’s oldest age setting is ' + L.MAX_AGE_CAP + ', so CAMO sends no upper age limit: the ad reaches everyone ' + spec.targeting.ageMin + ' and older.', { params: { min: spec.targeting.ageMin, cap: L.MAX_AGE_CAP } });
     if (spec.budget.amount && spec.budget.perAdSquad < L.MIN_DAILY) add('error', 'budget.amount', 'snapchat_budget_min', 'Snapchat needs at least ' + L.MIN_DAILY + ' per day for each ad squad. With ' + spec.adGroups.length + ' ad squad(s), set at least ' + (L.MIN_DAILY * spec.adGroups.length) + ' per day.', { params: { min: L.MIN_DAILY, squads: spec.adGroups.length, atLeast: L.MIN_DAILY * spec.adGroups.length } });
     if (spec.creative.format === 'VIDEO') {
-      if (!/^https?:\/\//i.test(String(spec.creative.videoUrl || ''))) add('error', 'creative.video', 'video_not_online', 'The video isn’t stored online, so CHAMO can’t upload it to Snapchat. Generate or upload the video again.', { params: { platform: 'Snapchat' } });
+      if (!/^https?:\/\//i.test(String(spec.creative.videoUrl || ''))) add('error', 'creative.video', 'video_not_online', 'The video isn’t stored online, so CAMO can’t upload it to Snapchat. Generate or upload the video again.', { params: { platform: 'Snapchat' } });
       add('info', 'creative.video', 'snapchat_video_spec', 'Snapchat plays videos full screen: 1080 × 1920 (9:16), MP4 or MOV, at least 3 seconds, up to 32 MB. Snapchat rejects a video of another shape.');
     } else {
       if (spec.creative.wantsVideo && spec.creative.videoPending) add('error', 'creative.video', 'video_pending', 'The video for this campaign is still being generated. It can be published once the video is ready.', { variant: 'snapchat' });
       else if (spec.creative.wantsVideo) add('warning', 'creative.video', 'snapchat_video_missing', 'This campaign was made as a video ad, but it has no video. It will be published as a full-screen image ad.');
       if (!spec.creative.imageUrl) add('error', 'creative.image', 'image_missing', 'Add an image. Snapchat ads are full-screen images or videos.', { variant: 'snapchat' });
-      else add('info', 'creative.image', 'snapchat_image_frame', 'Snapchat ads fill the phone screen (1080 × 1920). CHAMO places each image whole on a blurred full-screen background; nothing is cut off.');
+      else add('info', 'creative.image', 'snapchat_image_frame', 'Snapchat ads fill the phone screen (1080 × 1920). CAMO places each image whole on a blurred full-screen background; nothing is cut off.');
     }
     if (spec.structure && spec.structure.explicit) spec.adGroups.forEach((grp, i) => grp.ads.forEach((ad, j) => {
       if (spec.creative.format === 'VIDEO' ? !(ad.videoUrl || spec.creative.videoUrl) : !(ad.imageUrl || spec.creative.imageUrl)) add('error', `adGroups[${i}].ads[${j}].media`, 'snap_media', 'Ad ' + (j + 1) + ' in ' + grp.name + ' needs ' + (spec.creative.format === 'VIDEO' ? 'a video.' : 'an image.'), { variant: spec.creative.format === 'VIDEO' ? 'video' : 'image', params: { n: j + 1, group: grp.name } });
@@ -947,7 +947,7 @@ function validate(spec, ctx) {
       if (!ad.snapHeadline) add('error', `adGroups[${i}].ads[${j}].headline`, 'copy_missing', 'Ad ' + (j + 1) + ' has no headline.', { variant: 'snapchat', params: { n: j + 1 } });
       else if (ad.snapHeadlineCut) add('warning', `adGroups[${i}].ads[${j}].headline`, 'snapchat_headline_long', 'Snapchat headlines are at most ' + L.HEADLINE + ' characters; Ad ' + (j + 1) + ' will show “' + ad.snapHeadline + '”.', { params: { n: j + 1, text: ad.snapHeadline } });
     }));
-    if (spec.targeting.languages.length) add('info', 'targeting.languages', 'snapchat_language', 'Snapchat language targeting isn’t sent by CHAMO; your ad reaches everyone in the chosen country.');
+    if (spec.targeting.languages.length) add('info', 'targeting.languages', 'snapchat_language', 'Snapchat language targeting isn’t sent by CAMO; your ad reaches everyone in the chosen country.');
   }
 
   // Shared Create/Launch compatibility rules (services/createCompat.js) —
@@ -1203,7 +1203,7 @@ function applyChanges(pkg, platform, changes) {
     if (platform === 'google' && googleType(out) !== 'SEARCH') no('adGroups', 'This Google campaign type has one asset group.', 'groups_google_one');
     else {
       const struct = structureOf(out);
-      if (struct.groups >= 5) no('adGroups', 'CHAMO supports up to 5 ad sets per campaign.', 'groups_max');
+      if (struct.groups >= 5) no('adGroups', 'CAMO supports up to 5 ad sets per campaign.', 'groups_max');
       else {
         const a = changes.addAdGroup || {};
         const lo = a.ageMin != null ? parseInt(a.ageMin, 10) : null, hi = a.ageMax != null ? parseInt(a.ageMax, 10) : null;

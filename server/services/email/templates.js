@@ -8,7 +8,7 @@
 //   category 'marketing' — lifecycle encouragement; only with marketing
 //                          consent, always with an unsubscribe link.
 //
-// Brand (CHAMO): purple #7041C8 header band and primary action, green #269B62
+// Brand (CAMO): purple #7041C8 header band and primary action, green #269B62
 // for small brand accents, off-white page (#F2F2FA), ink text (#171725),
 // muted (#6B6B7D, AA on white); Instrument Serif for
 // headings and Geist for text where the mail client loads web fonts, with
@@ -21,7 +21,7 @@
 // for plans, prices and credits); no
 // urgency, no claims the product can't back.
 
-// Key names are kept so every template keeps working; values are the CHAMO palette.
+// Key names are kept so every template keeps working; values are the CAMO palette.
 // 'dark' is the header band (purple), 'lime' the primary action (purple), 'green' the brand accent.
 const C = {
   page: '#F2F2FA', card: '#FFFFFF', ink: '#171725', body: '#2E2E3D', muted: '#6B6B7D', line: '#E6E5ED',
@@ -29,8 +29,8 @@ const C = {
   green: '#269B62', headEyebrow: '#E7F4EC',
 };
 // E-mail clients don't render SVG: PNG mascots (white on the purple header, purple on white).
-const LOGO = 'https://orivenai.com/assets/chamo/chamo-mascot-white-128.png';
-const LOGO_ON_LIGHT = 'https://orivenai.com/assets/chamo/chamo-mascot-128.png';
+const LOGO = 'https://orivenai.com/assets/camo/camo-mascot-white-128.png';
+const LOGO_ON_LIGHT = 'https://orivenai.com/assets/camo/camo-mascot-128.png';
 const SANS = "Geist,-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif";
 const SERIF = "'Instrument Serif',Georgia,'Times New Roman',serif";
 
@@ -49,8 +49,8 @@ const INCLUDED = [
   'Research: investigate your market, competitors and audience',
   'Create, Launch and Campaigns: build, publish and manage your ads',
   'Automations: schedule campaigns and set rules that pause, resume or adjust them, or ask you first',
-  'CHAMO Chat, your advertising assistant inside the app',
-  'Priority Support from the CHAMO team',
+  'CAMO Chat, your advertising assistant inside the app',
+  'Priority Support from the CAMO team',
 ];
 const PLAN_INTRO = {};
 pricing.PLAN_ORDER.forEach((id) => {
@@ -117,7 +117,7 @@ function layout({ eyebrow, heading, preheader, body, ctx, category, why, lang })
     (category === 'marketing' && ctx.unsubscribeUrl
       ? small(`Don’t want these emails? <a href="${esc(ctx.unsubscribeUrl)}" style="color:${C.muted};text-decoration:underline">Unsubscribe</a>. Account and billing emails will still reach you.`)
       : '') +
-    small(`${ctx.postalAddress ? esc(ctx.postalAddress) : 'CHAMO'} · <a href="mailto:contact@orivenai.com" style="color:${C.muted};text-decoration:underline">contact@orivenai.com</a>`);
+    small(`${ctx.postalAddress ? esc(ctx.postalAddress) : 'CAMO'} · <a href="mailto:contact@orivenai.com" style="color:${C.muted};text-decoration:underline">contact@orivenai.com</a>`);
   return `<!doctype html><html lang="${esc(lang || 'en')}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
     `<meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"><title>${esc(heading)}</title>` +
     `<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif&family=Geist:wght@400;600;700&display=swap" rel="stylesheet">` +
@@ -136,7 +136,7 @@ function layout({ eyebrow, heading, preheader, body, ctx, category, why, lang })
     `<tr><td class="hd" bgcolor="${C.dark}" style="background:${C.dark};border-radius:18px 18px 0 0;padding:28px 36px 32px">` +
     `<table role="presentation" cellspacing="0" cellpadding="0" border="0"><tr>` +
     `<td valign="middle"><img src="${LOGO}" width="30" height="30" alt="" style="display:block;border:0;border-radius:8px"></td>` +
-    `<td valign="middle" style="padding-left:10px;font-family:${SANS};font-size:16px;font-weight:700;letter-spacing:.2px;color:${C.darkInk}">CHAMO</td>` +
+    `<td valign="middle" style="padding-left:10px;font-family:${SANS};font-size:16px;font-weight:700;letter-spacing:.2px;color:${C.darkInk}">CAMO</td>` +
     `</tr></table>` +
     (eyebrow ? `<p style="margin:30px 0 8px;font-family:${SANS};font-size:12px;font-weight:600;letter-spacing:1.6px;text-transform:uppercase;color:${C.headEyebrow}">${esc(eyebrow)}</p>` : '<div style="height:26px"></div>') +
     `<h1 class="h1" style="margin:0;font-family:${SERIF};font-weight:400;font-size:36px;line-height:1.15;color:${C.darkInk}">${esc(heading)}</h1>` +
@@ -151,7 +151,7 @@ function layout({ eyebrow, heading, preheader, body, ctx, category, why, lang })
 function textFooter(ctx, category, why) {
   return `\n\n—\n${why}` +
     (category === 'marketing' && ctx.unsubscribeUrl ? `\nUnsubscribe: ${ctx.unsubscribeUrl}` : '') +
-    `\n${ctx.postalAddress || 'CHAMO'} · contact@orivenai.com`;
+    `\n${ctx.postalAddress || 'CAMO'} · contact@orivenai.com`;
 }
 
 function make({ category, subject, eyebrow, heading, preheader, body, text, ctx, why, lang }) {
@@ -159,9 +159,9 @@ function make({ category, subject, eyebrow, heading, preheader, body, text, ctx,
 }
 
 const WHY = {
-  signup: 'You’re receiving this because this address was used to create a CHAMO account.',
-  account: 'You’re receiving this because you created a CHAMO account.',
-  product: 'You’re receiving this because you agreed to product emails from CHAMO.',
+  signup: 'You’re receiving this because this address was used to create a CAMO account.',
+  account: 'You’re receiving this because you created a CAMO account.',
+  product: 'You’re receiving this because you agreed to product emails from CAMO.',
 };
 
 const TEMPLATES = {
@@ -174,15 +174,15 @@ const TEMPLATES = {
     const more = Math.max(0, (d.count || items.length) - items.length);
     const list = items.map((i) => `<tr><td style="padding:10px 0;border-bottom:1px solid ${C.line};font-family:${SANS};font-size:15px;line-height:1.5;color:${C.body}"><strong style="color:${C.ink}">${esc(i.title)}</strong>${i.detail ? `<br><span style="color:${C.muted};font-size:14px">${esc(i.detail)}</span>` : ''}</td></tr>`).join('');
     const body =
-      p(d.count === 1 ? 'An automation in your CHAMO account needs your attention or has just acted:' : `${d.count} updates from the automations in your CHAMO account:`) +
+      p(d.count === 1 ? 'An automation in your CAMO account needs your attention or has just acted:' : `${d.count} updates from the automations in your CAMO account:`) +
       `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 8px">${list}</table>` +
       (more ? small(`And ${more} more in Automations → Activity.`) : '') +
       button('Open Automations', d.appUrl || ctx.appUrl) +
       small(`You get these emails because automation emails are on. ${d.settingsUrl ? link('Change what you receive', d.settingsUrl) : ''}${d.offUrl ? ' · ' + link('Turn off automation emails', d.offUrl) : ''}`);
     const subject = d.subject || (d.count === 1 ? (items[0] && items[0].title) || 'Automation update' : `${d.count} automation updates`);
     return make({ category: 'service', subject: String(subject).slice(0, 120), eyebrow: 'Automations', heading: d.count === 1 ? 'Automation update' : 'Automation updates',
-      preheader: items.map((i) => i.title).join(' · ').slice(0, 140) || 'Updates from the automations in your CHAMO account.', body, ctx, why: 'You’re receiving this because automations in your CHAMO account have automation emails turned on.',
-      text: (d.count === 1 ? 'An automation in your CHAMO account:\n' : `${d.count} automation updates:\n`) + items.map((i) => `- ${i.title}${i.detail ? ': ' + i.detail : ''}`).join('\n') + (more ? `\n…and ${more} more in Automations → Activity.` : '') +
+      preheader: items.map((i) => i.title).join(' · ').slice(0, 140) || 'Updates from the automations in your CAMO account.', body, ctx, why: 'You’re receiving this because automations in your CAMO account have automation emails turned on.',
+      text: (d.count === 1 ? 'An automation in your CAMO account:\n' : `${d.count} automation updates:\n`) + items.map((i) => `- ${i.title}${i.detail ? ': ' + i.detail : ''}`).join('\n') + (more ? `\n…and ${more} more in Automations → Activity.` : '') +
         `\n\nOpen Automations: ${d.appUrl || ctx.appUrl}` + (d.offUrl ? `\nTurn off automation emails: ${d.offUrl}` : '') });
   },
 
@@ -195,10 +195,10 @@ const TEMPLATES = {
       p(`${hi} one quick step before you start: confirm that this is your email address, so we can reach you about your account.`) +
       button('Confirm my email', d.verifyUrl) +
       small(`The link works for ${days} days and can be used once. If the button doesn’t work, paste this address into your browser:<br><a href="${esc(d.verifyUrl)}" style="color:${C.muted};word-break:break-all">${esc(d.verifyUrl)}</a>`) +
-      small(`Didn’t create a CHAMO account? You can ignore this email; nothing will happen.`);
-    return make({ category: 'service', subject: 'Confirm your email for CHAMO', eyebrow: 'Your account', heading: 'Confirm your email',
-      preheader: 'One click to confirm your address and finish setting up CHAMO.', body, ctx, why: WHY.signup,
-      text: `${d.firstName ? 'Hi ' + d.firstName + ',' : 'Hi,'}\n\nPlease confirm that this is your email address for CHAMO:\n${d.verifyUrl}\n\nThe link works for ${days} days and can be used once. Didn’t create a CHAMO account? You can ignore this email.` });
+      small(`Didn’t create a CAMO account? You can ignore this email; nothing will happen.`);
+    return make({ category: 'service', subject: 'Confirm your email for CAMO', eyebrow: 'Your account', heading: 'Confirm your email',
+      preheader: 'One click to confirm your address and finish setting up CAMO.', body, ctx, why: WHY.signup,
+      text: `${d.firstName ? 'Hi ' + d.firstName + ',' : 'Hi,'}\n\nPlease confirm that this is your email address for CAMO:\n${d.verifyUrl}\n\nThe link works for ${days} days and can be used once. Didn’t create a CAMO account? You can ignore this email.` });
   },
 
   // 1 — Welcome (service). Carries the verification link when one is pending,
@@ -207,20 +207,20 @@ const TEMPLATES = {
   welcome(d, ctx) {
     const create = ctx.appUrl + '?start=create';
     const body =
-      p(`Your CHAMO workspace is ready. It brings your advertising for Google, Meta, TikTok and Pinterest into one place: research your market, create the ads, launch them and follow how they perform.`) +
+      p(`Your CAMO workspace is ready. It brings your advertising for Google, Meta, TikTok and Pinterest into one place: research your market, create the ads, launch them and follow how they perform.`) +
       (d.verifyUrl ? p(`First, confirm this is your email address:`) + button('Confirm my email', d.verifyUrl) + small(`The link works for 14 days.`) + `<div style="height:16px"></div>` : '') +
       p(`<strong style="color:${C.ink}">Getting your first ad live</strong>`, 'margin-bottom:12px') +
       steps([
-        ['Create', 'Describe what you sell and who it’s for, then pick a platform. CHAMO writes the headlines, ad copy and targeting, and suggests visual concepts.'],
+        ['Create', 'Describe what you sell and who it’s for, then pick a platform. CAMO writes the headlines, ad copy and targeting, and suggests visual concepts.'],
         ['Review in Launch', 'Your draft goes to Launch, where you see what’s ready to publish and what still needs attention.'],
         ['Publish and follow', 'Connect your ad account, publish when you choose, and follow results in Campaigns.'],
       ]) +
       // One primary action per email: when confirming is the ask, the app link is secondary.
       (d.verifyUrl ? p(link('Create my first ad &rarr;', create)) : button('Create my first ad', create)) +
       small(`Questions? Write to <a href="mailto:contact@orivenai.com" style="color:${C.muted};text-decoration:underline">contact@orivenai.com</a>.`);
-    return make({ category: 'service', subject: 'Welcome to CHAMO', eyebrow: 'Welcome', heading: d.firstName ? `Welcome, ${d.firstName}` : 'Welcome to CHAMO',
+    return make({ category: 'service', subject: 'Welcome to CAMO', eyebrow: 'Welcome', heading: d.firstName ? `Welcome, ${d.firstName}` : 'Welcome to CAMO',
       preheader: 'Your workspace is ready. Here’s how to get your first ad live.', body, ctx, why: WHY.account,
-      text: `Welcome${d.firstName ? ', ' + d.firstName : ' to CHAMO'}\n\nYour CHAMO workspace is ready: research your market, create ads for Google, Meta, TikTok and Pinterest, launch them and follow how they perform.\n\n` +
+      text: `Welcome${d.firstName ? ', ' + d.firstName : ' to CAMO'}\n\nYour CAMO workspace is ready: research your market, create ads for Google, Meta, TikTok and Pinterest, launch them and follow how they perform.\n\n` +
         (d.verifyUrl ? `First, confirm your email (link works 14 days):\n${d.verifyUrl}\n\n` : '') +
         `Getting your first ad live:\n1. Create: describe what you sell and who it’s for, then pick a platform.\n2. Review in Launch: see what’s ready to publish.\n3. Publish and follow: connect your ad account, publish when you choose, follow results in Campaigns.\n\nCreate my first ad: ${create}\n\nQuestions? contact@orivenai.com` });
   },
@@ -270,25 +270,25 @@ const TEMPLATES = {
       p(`A good way to make the next one stronger is Research: see who you’re really competing with, what they promise and where there’s room for you.`) +
       (d.researchIncluded ? '' : panel('Good to know', p('Research is included in every plan.', 'margin-bottom:8px;font-size:15px'))) +
       button('Explore Research', researchUrl) +
-      p(link('Or review your ad in CHAMO &rarr;', ctx.appUrl), 'margin-top:8px;font-size:15px');
+      p(link('Or review your ad in CAMO &rarr;', ctx.appUrl), 'margin-top:8px;font-size:15px');
     return make({ category: 'marketing', subject: 'Your first ad is ready. Here’s a good next step', eyebrow: 'Next step', heading: 'Your first ad is ready',
       preheader: 'Review it in Launch, then sharpen the next one with Research.', body, ctx, why: WHY.product,
-      text: `Your first ad is built. Review it in Launch and publish when you’re ready.\n\nTo make the next one stronger, use Research: see who you’re competing with and where there’s room for you.${d.researchIncluded ? '' : ' Research is included in every plan.'}\n\nExplore Research: ${researchUrl}\nOpen CHAMO: ${ctx.appUrl}` });
+      text: `Your first ad is built. Review it in Launch and publish when you’re ready.\n\nTo make the next one stronger, use Research: see who you’re competing with and where there’s room for you.${d.researchIncluded ? '' : ' Research is included in every plan.'}\n\nExplore Research: ${researchUrl}\nOpen CAMO: ${ctx.appUrl}` });
   },
 
   // 4 — Inactive (marketing).
   inactive(d, ctx) {
     const body =
-      p(`It’s been a few weeks since you last used CHAMO. Your account is still here whenever you need it.`) +
-      panel('What you can do in CHAMO', checks([
+      p(`It’s been a few weeks since you last used CAMO. Your account is still here whenever you need it.`) +
+      panel('What you can do in CAMO', checks([
         'Research your market and competitors before you spend on ads',
         'Create ad copy, targeting and visual concepts for Google, Meta, TikTok and Pinterest',
         'Launch your campaigns and follow their results in one place',
       ])) +
-      button('Open CHAMO', ctx.appUrl);
-    return make({ category: 'marketing', subject: 'Your CHAMO workspace is still here', eyebrow: 'Still here', heading: 'Your workspace is waiting',
+      button('Open CAMO', ctx.appUrl);
+    return make({ category: 'marketing', subject: 'Your CAMO workspace is still here', eyebrow: 'Still here', heading: 'Your workspace is waiting',
       preheader: 'Research, create and launch your ads from one place, whenever you’re ready.', body, ctx, why: WHY.product,
-      text: `Your CHAMO workspace is still here.\n\n- Research your market and competitors before you spend on ads\n- Create ad copy, targeting and visual concepts for Google, Meta, TikTok and Pinterest\n- Launch your campaigns and follow their results in one place\n\nOpen CHAMO: ${ctx.appUrl}` });
+      text: `Your CAMO workspace is still here.\n\n- Research your market and competitors before you spend on ads\n- Create ad copy, targeting and visual concepts for Google, Meta, TikTok and Pinterest\n- Launch your campaigns and follow their results in one place\n\nOpen CAMO: ${ctx.appUrl}` });
   },
 
   // 5 — Plans overview (marketing). For an account without access that tried a
@@ -298,14 +298,14 @@ const TEMPLATES = {
     const what = d.action === 'research' ? 'Research' : d.action === 'image' ? 'ad images' : 'campaign builds';
     const rows = pricing.PLAN_ORDER.map((id) => PLAN_INTRO[id]).map((pl) => `${pl.name}: ${pl.price} for ${pl.period}, ${fmt(pl.credits)} credits`);
     const body =
-      p(`You’ve tried to use ${esc(what)} a few times. It needs a CHAMO plan. Every plan includes the same features; they differ only in how long they run and how many credits they include.`) +
+      p(`You’ve tried to use ${esc(what)} a few times. It needs a CAMO plan. Every plan includes the same features; they differ only in how long they run and how many credits they include.`) +
       panel('Plans (prices excl. VAT — the VAT for your location is added at checkout)', checks(rows.map(esc))) +
       panel('Included in every plan', checks(INCLUDED.map(esc))) +
       p(`You pay once per period. Nothing renews automatically: when the period ends, you choose whether to continue.`, 'font-size:15px') +
       button('Compare plans', plans);
-    return make({ category: 'marketing', subject: 'CHAMO plans, side by side', eyebrow: 'Plans', heading: 'Pick the period that fits',
+    return make({ category: 'marketing', subject: 'CAMO plans, side by side', eyebrow: 'Plans', heading: 'Pick the period that fits',
       preheader: `From ${fromPrice()} for 14 days. Same features in every plan, no automatic renewal.`, body, ctx, why: WHY.product,
-      text: `Pick the period that fits\n\nYou’ve tried to use ${what} a few times. It needs a CHAMO plan. Every plan includes the same features.\n\nPlans (prices excl. VAT — the VAT for your location is added at checkout):\n- ${rows.join('\n- ')}\n\nIncluded in every plan:\n- ${INCLUDED.join('\n- ')}\n\nYou pay once per period. Nothing renews automatically.\n\nCompare plans: ${plans}` });
+      text: `Pick the period that fits\n\nYou’ve tried to use ${what} a few times. It needs a CAMO plan. Every plan includes the same features.\n\nPlans (prices excl. VAT — the VAT for your location is added at checkout):\n- ${rows.join('\n- ')}\n\nIncluded in every plan:\n- ${INCLUDED.join('\n- ')}\n\nYou pay once per period. Nothing renews automatically.\n\nCompare plans: ${plans}` });
   },
 
   // 6 — Paid customer onboarding (service). Only what the plan really has.
@@ -324,12 +324,12 @@ const TEMPLATES = {
         ['Turn it into an ad', 'Use your findings in Create as the brief, then review the draft in Launch.'],
         ['Let Automations help', 'Once a campaign is live, schedule when it runs, or add rules that pause, resume or adjust its budget within limits you set, or ask you first.'],
       ]) +
-      p(`Stuck at any point? Ask CHAMO Chat inside the app; it knows which page you’re on.`, 'font-size:15px') +
-      button('Open CHAMO', ctx.appUrl) +
+      p(`Stuck at any point? Ask CAMO Chat inside the app; it knows which page you’re on.`, 'font-size:15px') +
+      button('Open CAMO', ctx.appUrl) +
       small(esc(manage));
     return make({ category: 'service', subject: `Your ${plan.name} plan is active`, eyebrow: 'Plan active', heading: `Welcome to ${plan.name}`,
-      preheader: `${creditLine(plan)}, plus Research and Automations. Here’s a good way to start.`, body, ctx, why: plan.legacy ? `You’re receiving this because you subscribed to CHAMO ${plan.name}.` : `You’re receiving this because you bought CHAMO ${plan.name}.`,
-      text: `Welcome to ${plan.name}. Your plan is active.\n\nYour plan includes:\n- ${planList(plan).join('\n- ')}\n\nA good way to start:\n1. Run a Research on your market, competitors and audience.\n2. Use the findings in Create as the brief, then review the draft in Launch.\n3. Once a campaign is live, add an automation in Automations.\n\nOpen CHAMO: ${ctx.appUrl}\n${manage}` });
+      preheader: `${creditLine(plan)}, plus Research and Automations. Here’s a good way to start.`, body, ctx, why: plan.legacy ? `You’re receiving this because you subscribed to CAMO ${plan.name}.` : `You’re receiving this because you bought CAMO ${plan.name}.`,
+      text: `Welcome to ${plan.name}. Your plan is active.\n\nYour plan includes:\n- ${planList(plan).join('\n- ')}\n\nA good way to start:\n1. Run a Research on your market, competitors and audience.\n2. Use the findings in Create as the brief, then review the draft in Launch.\n3. Once a campaign is live, add an automation in Automations.\n\nOpen CAMO: ${ctx.appUrl}\n${manage}` });
   },
 
   // Weekly AI Performance Report (service, Professional). Rendered ONLY from
@@ -348,7 +348,7 @@ const TEMPLATES = {
 };
 
 // ── Marketing campaigns (services/email/campaigns.js) ────────────────
-// Campaign variant of the layout above for one-off campaigns (was dark; CHAMO
+// Campaign variant of the layout above for one-off campaigns (was dark; CAMO
 // is light): white card, purple for the action, green for small accents. Same
 // table structure, inline styles and mobile rules, so it renders in Gmail,
 // Outlook and Apple Mail. Always category 'marketing' with an unsubscribe link.
@@ -359,7 +359,7 @@ const dsmall = (t) => `<p style="margin:0 0 10px;font-family:${SANS};font-size:1
 function darkLayout({ heading, preheader, body, ctx, why }) {
   const footer = dsmall(esc(why)) +
     (ctx.unsubscribeUrl ? dsmall(`Don’t want these emails? <a href="${esc(ctx.unsubscribeUrl)}" style="color:${D.muted};text-decoration:underline">Unsubscribe</a>. Account and billing emails will still reach you.`) : '') +
-    dsmall(`${ctx.postalAddress ? esc(ctx.postalAddress) : 'CHAMO'} · <a href="mailto:contact@orivenai.com" style="color:${D.muted};text-decoration:underline">contact@orivenai.com</a>`);
+    dsmall(`${ctx.postalAddress ? esc(ctx.postalAddress) : 'CAMO'} · <a href="mailto:contact@orivenai.com" style="color:${D.muted};text-decoration:underline">contact@orivenai.com</a>`);
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
     `<meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"><title>${esc(heading)}</title>` +
     `<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif&family=Geist:wght@400;600;700&display=swap" rel="stylesheet">` +
@@ -372,7 +372,7 @@ function darkLayout({ heading, preheader, body, ctx, why }) {
     `<tr><td class="bd" bgcolor="${D.card}" style="background:${D.card};border:1px solid ${D.line};border-radius:18px;padding:32px 36px 20px">` +
     `<table role="presentation" cellspacing="0" cellpadding="0" border="0"><tr>` +
     `<td valign="middle"><img src="${LOGO_ON_LIGHT}" width="30" height="30" alt="" style="display:block;border:0;border-radius:8px"></td>` +
-    `<td valign="middle" style="padding-left:10px;font-family:${SANS};font-size:16px;font-weight:700;letter-spacing:.2px;color:${D.ink}">CHAMO</td></tr></table>` +
+    `<td valign="middle" style="padding-left:10px;font-family:${SANS};font-size:16px;font-weight:700;letter-spacing:.2px;color:${D.ink}">CAMO</td></tr></table>` +
     `<div style="height:3px;width:44px;background:${C.green};border-radius:2px;margin:28px 0 22px"></div>` +
     `<h1 class="h1" style="margin:0 0 22px;font-family:${SERIF};font-weight:400;font-size:36px;line-height:1.15;color:${D.ink}">${esc(heading)}</h1>` +
     body + `</td></tr>` +
@@ -387,19 +387,19 @@ function campaignAccessPlans(d, ctx) {
   const rows = pricing.PLAN_ORDER.map((id) => PLAN_INTRO[id]).map((pl) => `${pl.name} · ${pl.price} · ${pl.period} · ${fmt(pl.credits)} credits`);
   const body =
     dp('Hi there,') +
-    dp('You’ve already taken the first step by joining CHAMO.') +
-    dp('CHAMO gives you the full advertising workflow in one place: research your market, create advertising content, launch campaigns and manage them with Automations.') +
+    dp('You’ve already taken the first step by joining CAMO.') +
+    dp('CAMO gives you the full advertising workflow in one place: research your market, create advertising content, launch campaigns and manage them with Automations.') +
     dp(`Every plan includes every feature. You choose how long you want access, from ${fromPrice()} for 14 days, and you pay once: nothing renews automatically.`) +
     `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:6px 0 18px"><tr><td style="border:1px solid ${D.line};border-radius:14px;padding:18px 20px 8px">` +
     `<p style="margin:0 0 12px;font-family:${SANS};font-size:12px;font-weight:600;letter-spacing:1.2px;text-transform:uppercase;color:${C.lime}">Plans · prices excl. VAT, added at checkout</p>` +
     rows.map((t) => `<p style="margin:0 0 10px;font-family:${SANS};font-size:15px;line-height:1.45;color:${D.body}"><span style="color:${C.lime};font-weight:700">&#10003;</span>&nbsp;&nbsp;${esc(t)}</p>`).join('') +
     `</td></tr></table>` +
     button('See the plans', url) +
-    dp('The CHAMO Team', 'margin-top:20px;color:' + D.ink);
-  const why = 'You’re receiving this because you turned on marketing emails in your CHAMO settings.';
-  const text = `Hi there,\n\nYou’ve already taken the first step by joining CHAMO.\n\nOrivenAI gives you the full advertising workflow in one place: research your market, create advertising content, launch campaigns and manage them with Automations.\n\nEvery plan includes every feature. You choose how long you want access, from ${fromPrice()} for 14 days, and you pay once: nothing renews automatically.\n\nPlans (prices excl. VAT — the VAT for your location is added at checkout):\n- ${rows.join('\n- ')}\n\nSee the plans: ${url}\n\nThe CHAMO Team` +
-    `\n\n—\n${why}` + (ctx.unsubscribeUrl ? `\nUnsubscribe: ${ctx.unsubscribeUrl}` : '') + `\n${ctx.postalAddress || 'CHAMO'} · contact@orivenai.com`;
-  return { category: 'marketing', subject: 'Ready to do more with CHAMO?', html: darkLayout({ heading: 'Ready to do more with CHAMO?', preheader: `The full advertising workflow, from ${fromPrice()} for 14 days.`, body, ctx, why }), text };
+    dp('The CAMO Team', 'margin-top:20px;color:' + D.ink);
+  const why = 'You’re receiving this because you turned on marketing emails in your CAMO settings.';
+  const text = `Hi there,\n\nYou’ve already taken the first step by joining CAMO.\n\nOrivenAI gives you the full advertising workflow in one place: research your market, create advertising content, launch campaigns and manage them with Automations.\n\nEvery plan includes every feature. You choose how long you want access, from ${fromPrice()} for 14 days, and you pay once: nothing renews automatically.\n\nPlans (prices excl. VAT — the VAT for your location is added at checkout):\n- ${rows.join('\n- ')}\n\nSee the plans: ${url}\n\nThe CAMO Team` +
+    `\n\n—\n${why}` + (ctx.unsubscribeUrl ? `\nUnsubscribe: ${ctx.unsubscribeUrl}` : '') + `\n${ctx.postalAddress || 'CAMO'} · contact@orivenai.com`;
+  return { category: 'marketing', subject: 'Ready to do more with CAMO?', html: darkLayout({ heading: 'Ready to do more with CAMO?', preheader: `The full advertising workflow, from ${fromPrice()} for 14 days.`, body, ctx, why }), text };
 }
 TEMPLATES.campaign_access_plans = campaignAccessPlans;
 
@@ -528,15 +528,15 @@ const SUPABASE_AUTH = {
   reset_password() {
     const url = SUPABASE_URL_VAR;
     const body =
-      p('We received a request to reset the password for your CHAMO account.') +
+      p('We received a request to reset the password for your CAMO account.') +
       p('Choose a new password with the button below. For your security, the link can be used only once and expires after a short time.') +
       button('Reset Password', url) +
       small(`If the button doesn’t work, paste this address into your browser:<br><a href="${url}" style="color:${C.muted};word-break:break-all">${url}</a>`) +
       small('If you did not request this change, you can safely ignore this email. Your password stays the same.');
     return {
-      subject: 'Reset your CHAMO password',
-      html: layout({ eyebrow: 'Your account', heading: 'Reset your password', preheader: 'A secure link to choose a new password for your CHAMO account.',
-        body, ctx: {}, category: 'service', why: 'You’re receiving this because a password reset was requested for this address on CHAMO.' }),
+      subject: 'Reset your CAMO password',
+      html: layout({ eyebrow: 'Your account', heading: 'Reset your password', preheader: 'A secure link to choose a new password for your CAMO account.',
+        body, ctx: {}, category: 'service', why: 'You’re receiving this because a password reset was requested for this address on CAMO.' }),
     };
   },
 };

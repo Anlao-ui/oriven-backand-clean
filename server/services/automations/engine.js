@@ -84,7 +84,7 @@ function summarize(r) {
   const c = r.condition;
   const act = { pause_campaign: 'pause it', resume_campaign: 'resume it', increase_budget: `raise its daily budget by ${r.percent}%`, decrease_budget: `lower its daily budget by ${r.percent}%`, notify: 'notify you' }[r.action];
   const cond = c.metric === 'status' ? `is ${c.value}` : `${M.METRICS[c.metric] ? M.METRICS[c.metric].label : c.metric} ${c.operator} ${c.value} (last ${r.window} days)`;
-  const how = r.mode === 'notify' ? 'CHAMO will notify you' : r.mode === 'approval' ? `CHAMO will ask you to approve: ${act}` : `CHAMO will ${act} automatically`;
+  const how = r.mode === 'notify' ? 'CAMO will notify you' : r.mode === 'approval' ? `CAMO will ask you to approve: ${act}` : `CAMO will ${act} automatically`;
   return `When ${who} ${cond}, ${how}.`;
 }
 
@@ -156,7 +156,7 @@ function createEngine(deps) {
       if (code === 'ACTIVATION_INCOMPLETE') {
         const cause = err.cause ? P.classifyError(err.cause) : { kind: 'platform', message: '' };
         const detail = (r && (cnt(r.enabled) || cnt(r.failed))) ? ` ${cnt(r.enabled)} of its ads and ad sets were switched on, ${cnt(r.failed)} couldn’t be.` : '';
-        if (err.timeout) return { status: 'failed', reason: 'activation_unconfirmed', errorKind: 'unconfirmed', previous: prev, error: trunc(`The platform didn’t answer in time, so CHAMO can’t confirm what changed. The campaign stays paused — nothing spends.${detail} Check it before running this again.`, 300) };
+        if (err.timeout) return { status: 'failed', reason: 'activation_unconfirmed', errorKind: 'unconfirmed', previous: prev, error: trunc(`The platform didn’t answer in time, so CAMO can’t confirm what changed. The campaign stays paused — nothing spends.${detail} Check it before running this again.`, 300) };
         return { status: 'failed', reason: 'activation_incomplete', errorKind: cause.kind, previous: prev, next: r ? { status: 'paused', activation: { enabled: cnt(r.enabled), failed: cnt(r.failed) } } : null,
           error: trunc(`The campaign wasn’t switched on, so nothing spends.${detail}${cause.message ? ' ' + cause.message : ''}`, 300) };
       }
@@ -166,8 +166,8 @@ function createEngine(deps) {
     const left = rep.remainingPaused.adSets.length + rep.remainingPaused.ads.length;
     const next = { status: 'active', activation: { state: rep.state, first: rep.firstActivation, scope: rep.scope, enabled: rep.enabled.adSets.length + rep.enabled.ads.length, stillPaused: left, missing: rep.missing.adSets.length + rep.missing.ads.length } };
     if (rep.state === 'active') return { status: 'completed', previous: prev, next };
-    if (rep.state === 'unverified') return { status: 'partial', reason: 'activation_unverified', previous: prev, next, error: 'The campaign is on, but CHAMO couldn’t read back its ad sets and ads, so it can’t confirm ads are delivering.' };
-    if (rep.scope === 'none') return { status: 'partial', reason: 'no_publish_record', previous: prev, next, error: `The campaign is on, but CHAMO has no record of the ad sets and ads it created, so it didn’t switch any on. ${left} are paused — switch them on in the platform.` };
+    if (rep.state === 'unverified') return { status: 'partial', reason: 'activation_unverified', previous: prev, next, error: 'The campaign is on, but CAMO couldn’t read back its ad sets and ads, so it can’t confirm ads are delivering.' };
+    if (rep.scope === 'none') return { status: 'partial', reason: 'no_publish_record', previous: prev, next, error: `The campaign is on, but CAMO has no record of the ad sets and ads it created, so it didn’t switch any on. ${left} are paused — switch them on in the platform.` };
     return { status: 'partial', reason: 'activation_partial', previous: prev, next, error: `The campaign is on, but ${left} of its ad sets and ads are still paused, so they don’t deliver.` };
   }
 
@@ -281,7 +281,7 @@ function createEngine(deps) {
         }
       }
       let action = b.action, mode = b.mode;
-      if (!MODES.includes(mode)) err('mode', 'Choose what CHAMO may do.', 'mode');
+      if (!MODES.includes(mode)) err('mode', 'Choose what CAMO may do.', 'mode');
       if (mode === 'notify') action = 'notify';
       if (!RULE_ACTIONS.includes(action)) err('action', 'Choose an action.', 'action');
       if (action === 'notify') mode = 'notify';
@@ -290,12 +290,12 @@ function createEngine(deps) {
       if (action === 'increase_budget' || action === 'decrease_budget') {
         const pct = Number(b.percent);
         const lim = B.normalizeLimits(b.limits || {}, action === 'increase_budget' ? 'increase' : 'decrease');
-        if (!lim.ok) err(lim.code === 'max_budget_required' ? 'max_budget_required' : 'limits', lim.code === 'max_budget_required' ? 'Set a maximum daily budget. Without one, CHAMO won’t raise budgets.' : lim.error, 'limits');
+        if (!lim.ok) err(lim.code === 'max_budget_required' ? 'max_budget_required' : 'limits', lim.code === 'max_budget_required' ? 'Set a maximum daily budget. Without one, CAMO won’t raise budgets.' : lim.error, 'limits');
         else if (!Number.isFinite(pct) || pct < 1 || pct > lim.limits.max_change_pct) err('percent', `Choose a change between 1% and ${lim.limits.max_change_pct}%.`, 'percent');
         if (lim.ok) ap.limits = lim.limits;
         ap.percent = pct;
       }
-      if (mode === 'automatic' && FINANCIAL.includes(action) && b.confirm_automatic !== true) err('confirm_automatic', 'Confirm that CHAMO may make this change automatically.', 'mode');
+      if (mode === 'automatic' && FINANCIAL.includes(action) && b.confirm_automatic !== true) err('confirm_automatic', 'Confirm that CAMO may make this change automatically.', 'mode');
       Object.assign(row, {
         trigger_metric: c.metric, trigger_operator: c.metric === 'status' ? '==' : c.operator,
         trigger_value: c.metric === 'status' ? null : Number(c.value), trigger_text: c.metric === 'status' ? c.value : null,
@@ -323,7 +323,7 @@ function createEngine(deps) {
         }
         if (kind === 'rule' && (row.action_type === 'increase_budget' || row.action_type === 'decrease_budget')) {
           const editable = ids.map((id) => by[id]).filter((x) => x && x.budget && x.budget.editable);
-          if (!editable.length) err('budget_not_editable', 'None of the selected campaigns has a daily budget CHAMO can change (shared or lifetime budgets are left alone).', 'scope');
+          if (!editable.length) err('budget_not_editable', 'None of the selected campaigns has a daily budget CAMO can change (shared or lifetime budgets are left alone).', 'scope');
         }
       }
       row.currency = (list.account && list.account.currency) || null;
@@ -541,7 +541,7 @@ function createEngine(deps) {
       if (a.execution_id) await finishExecution(a.execution_id, { status: 'cancelled', reason: 'rejected' });
       return { http: 200, status: 'rejected' };
     }
-    if (killed()) return { http: 503, code: 'kill_switch', error: 'Automations are temporarily switched off by CHAMO. Nothing was changed.' };
+    if (killed()) return { http: 503, code: 'kill_switch', error: 'Automations are temporarily switched off by CAMO. Nothing was changed.' };
     // Exactly-once: only the caller that moves pending → executing proceeds.
     const { data: claimed } = await db.from('automation_approvals').update({ status: 'executing', decided_at: isoNow(now) }).eq('id', a.id).eq('status', 'pending').select('id');
     if (!claimed || !claimed.length) return { http: 409, error: 'This approval was already handled.' };
@@ -623,7 +623,7 @@ function createEngine(deps) {
     if (now - new Date(job.run_at).getTime() > lim.missedGraceMinutes * 60e3) {
       const exId = await finalize('skipped', { error: 'missed' }, { reason: 'missed' });
       await notifier.add(job.user_id, { kind: 'missed', automationId: r.id, automationName: r.name, executionId: exId, platform: job.platform, campaignName: job.campaign_name, dedupeKey: 'missed:' + job.id,
-        title: `Scheduled action missed for "${job.campaign_name}"`, body: `It was due at ${job.local_time} (${job.timezone}) but CHAMO couldn’t run it in time, so it was not run late.` });
+        title: `Scheduled action missed for "${job.campaign_name}"`, body: `It was due at ${job.local_time} (${job.timezone}) but CAMO couldn’t run it in time, so it was not run late.` });
       await next();
       return 'missed';
     }

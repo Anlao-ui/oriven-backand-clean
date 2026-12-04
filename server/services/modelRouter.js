@@ -100,7 +100,7 @@ const TASKS = {
     provider: 'aiml',
     type:     'text',
     model:    MODELS.aiml.text, // swap to MODELS.aiml.astra once a live Astra call succeeds (see MODELS.aiml.astra comment)
-    label:    'CHAMO Chat',
+    label:    'CAMO Chat',
   },
 
   // ── Onboarding (services/onboardingFlow.js; fast model, no credits) ──

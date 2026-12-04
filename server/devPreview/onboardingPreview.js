@@ -357,7 +357,7 @@ function listen(port, host, frontendDir) {
   const app = createApp(frontendDir);
   const server = app.listen(port, host, () => {
     console.log('');
-    console.log('══════════ CHAMO — ONBOARDING PREVIEW MODE (development only) ══════════');
+    console.log('══════════ CAMO — ONBOARDING PREVIEW MODE (development only) ══════════');
     console.log('  Simulated signup, onboarding, strategy and payment. Nothing is saved.');
     console.log('  No .env loaded; outbound connections blocked; pages may only call this server.');
     console.log('  Frontend:  ' + frontendDir);

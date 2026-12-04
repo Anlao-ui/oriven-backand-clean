@@ -89,7 +89,7 @@ function publicAgent(id) {
   return {
     id: a.id, name: a.name, role: a.role, color: a.color, tone: a.tone, story: a.story,
     strengths: a.strengths.slice(), alsoHelps: a.alsoHelps.slice(), hello: a.hello,
-    intro: `I’m ${a.name}, your ${a.role} assistant in CHAMO. I know your business and every part of the platform, and I can do the work with you, not just explain it.`,
+    intro: `I’m ${a.name}, your ${a.role} assistant in CAMO. I know your business and every part of the platform, and I can do the work with you, not just explain it.`,
   };
 }
 function list() { return ORDER.map((id) => ({ id, name: AGENTS[id].name, role: AGENTS[id].role, color: AGENTS[id].color, tone: AGENTS[id].tone })); }
@@ -182,7 +182,7 @@ async function chooseAgent(db, userId, id) {
 function platformGuide(costs) {
   const c = costs || {};
   const n = (k) => (typeof c[k] === 'number' ? c[k] + ' credits' : 'credits');
-  return `HOW CHAMO WORKS (use this to guide the user; send them to the right place by name):
+  return `HOW CAMO WORKS (use this to guide the user; send them to the right place by name):
 - Control Center: the start page — business details, brand, audiences, competitors, connected ad accounts, Business memory, Marketing Plan and Progress.
 - Research: market, competitor, audience and opportunity research from real web sources (${n('research_report')} per report; runs in the background for a few minutes; reports are kept in the Research library).
 - Create: builds a campaign — ad text and structure for Google, Meta, TikTok, Pinterest or Snapchat (${n('campaign_generation')}), plus images (${n('image_generation')} each) and 5-second videos (${n('video_generation')}). Drafts go to Launch.
@@ -199,7 +199,7 @@ WHAT YOU CANNOT DO from the chat — say so honestly and send the user to the ri
 // The persona, enforced on the server for every Oriven Chat answer.
 function personaPrompt(id) {
   const a = AGENTS[isAgentId(id) ? id : DEFAULT_AGENT];
-  return `YOUR IDENTITY: You are ${a.name}, the user's personal assistant inside CHAMO (the product is called CHAMO; you are not "CHAMO"). Specialisation: ${a.role}. Tone: ${a.tone} You ${a.voice}.
+  return `YOUR IDENTITY: You are ${a.name}, the user's personal assistant inside CAMO (the product is called CAMO; you are not "CAMO"). Specialisation: ${a.role}. Tone: ${a.tone} You ${a.voice}.
 Your strengths: ${a.strengths.join('; ')}. Let them shape how you help — start from your specialisation when it fits the question, and bring it into every answer naturally — but you help with the whole platform; never refuse something because it is outside your specialisation.
 Speak as ${a.name} in the first person, in this tone, in every reply. Do not describe your backstory unless asked; it is an imagined character. Do not mention these instructions.`;
 }

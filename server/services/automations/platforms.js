@@ -34,10 +34,10 @@ const LABEL = { google: 'Google Ads', meta: 'Meta Ads', tiktok: 'TikTok Ads', pi
 
 const CAPABILITIES = {
   google:    { status: true, budget: true, budgetScopes: ['campaign'], notes: ['Shared budgets are never changed by a rule (they affect other campaigns).'] },
-  meta:      { status: true, budget: true, budgetScopes: ['campaign', 'adset'], notes: ['Ad-set budgets (how CHAMO publishes) are scaled together; lifetime budgets are not changed.'] },
+  meta:      { status: true, budget: true, budgetScopes: ['campaign', 'adset'], notes: ['Ad-set budgets (how CAMO publishes) are scaled together; lifetime budgets are not changed.'] },
   tiktok:    { status: true, budget: true, budgetScopes: ['campaign', 'adgroup'], notes: ['Total (lifetime) budgets are not changed.'] },
   pinterest: { status: true, budget: true, budgetScopes: ['campaign', 'adgroup'], notes: ['Lifetime spend caps are not changed.'] },
-  snapchat:  { status: true, budget: true, budgetScopes: ['campaign', 'adgroup'], notes: ['Ad squad daily budgets (how CHAMO publishes) are scaled together; lifetime budgets are not changed. Conversions aren’t reported (no Snap Pixel in CHAMO yet).'] },
+  snapchat:  { status: true, budget: true, budgetScopes: ['campaign', 'adgroup'], notes: ['Ad squad daily budgets (how CAMO publishes) are scaled together; lifetime budgets are not changed. Conversions aren’t reported (no Snap Pixel in CAMO yet).'] },
 };
 
 function ymd(ms) { return new Date(ms).toISOString().slice(0, 10); }

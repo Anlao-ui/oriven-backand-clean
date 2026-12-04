@@ -132,7 +132,7 @@ function _acquireSlot() {
     return Promise.resolve();
   }
   if (_requestQueue.length >= MAX_QUEUE) {
-    const err = new Error('CHAMO\'s generation service is busy right now. Please try again in a moment.');
+    const err = new Error('CAMO\'s generation service is busy right now. Please try again in a moment.');
     err.status = 503;
     err.code = 'AI_BUSY';
     err.busy = true;

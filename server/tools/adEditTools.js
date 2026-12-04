@@ -93,7 +93,7 @@ function _getPath(obj, path) {
 
 toolRouter.register({
   name: 'edit_ad_copy',
-  description: "Modifies a text field (headline, description, primary text, or CTA) in place on the campaign the user ALREADY has open in the ad editing workspace — it never creates a new campaign. Pass `value` for an explicit replacement (e.g. a specific CTA), or `action` to have CHAMO rewrite the current text (rewrite/improve/shorten/expand/premium/luxury/funny/professional/minimal/high_ctr/high_roas/high_engagement).",
+  description: "Modifies a text field (headline, description, primary text, or CTA) in place on the campaign the user ALREADY has open in the ad editing workspace — it never creates a new campaign. Pass `value` for an explicit replacement (e.g. a specific CTA), or `action` to have CAMO rewrite the current text (rewrite/improve/shorten/expand/premium/luxury/funny/professional/minimal/high_ctr/high_roas/high_engagement).",
   params: '{ field: "headline"|"description"|"primaryText"|"cta", value?: string, action?: string }',
   requiresConfirmation: false,
   resolve: async (params, ctx) => {
@@ -103,7 +103,7 @@ toolRouter.register({
     const map = FIELD_MAP[field];
     if (!map) return { needsClarification: 'Which field — headline, description, primary text, or CTA?' };
     const path = map[pkg.platform];
-    if (!path) return { unsupported: `${PLATFORM_LABELS[pkg.platform]} campaigns don't have a ${field === 'primaryText' ? 'primary text' : field} field in CHAMO today.` };
+    if (!path) return { unsupported: `${PLATFORM_LABELS[pkg.platform]} campaigns don't have a ${field === 'primaryText' ? 'primary text' : field} field in CAMO today.` };
 
     if (params.value && String(params.value).trim()) {
       return { platform: pkg.platform, field, path, value: String(params.value).trim(), direct: true };

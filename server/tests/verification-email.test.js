@@ -37,7 +37,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let id = userId('one@example.com');
   const mine = resend.sent.filter((m) => m.to === 'one@example.com');
   check('signup ok, exactly one email sent', r.status === 200 && mine.length === 1, { status: r.status, sent: mine.map((m) => m.subject) });
-  check('it is the welcome email', mine[0] && mine[0].subject === 'Welcome to CHAMO', mine[0] && mine[0].subject);
+  check('it is the welcome email', mine[0] && mine[0].subject === 'Welcome to CAMO', mine[0] && mine[0].subject);
   const tok = tokenFrom(mine[0] && mine[0].text);
   check('welcome (text and HTML) carries the verification link, "Confirm my email" is its primary button', !!tok && mine[0].html.includes('verify_token=' + tok) && /Confirm my email/.test(mine[0].html));
   check('ledger: the welcome is recorded under the lifecycle job’s own key ("welcome")', sends(id).some((x) => x.template === 'welcome' && x.dedupe_key === 'welcome' && x.status === 'sent'), sends(id));

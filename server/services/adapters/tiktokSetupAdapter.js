@@ -60,7 +60,7 @@
  * Manager). NOT idempotent by design — every call is a distinct event.
  */
 async function sendEvent(apiClient, { pixelCode, event, eventId, context }) {
-  if (!pixelCode) { const e = new Error('A TikTok pixel code is required — CHAMO cannot discover one automatically yet.'); e.status = 400; throw e; }
+  if (!pixelCode) { const e = new Error('A TikTok pixel code is required — CAMO cannot discover one automatically yet.'); e.status = 400; throw e; }
   const result = await apiClient.post('/event/track/', {
     pixel_code: pixelCode,
     event,

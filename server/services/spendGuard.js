@@ -79,7 +79,7 @@ function estimateCost(model, usage) {
 
 class AiSpendLimitError extends Error {
   constructor(reason) {
-    super('CHAMO\'s generation service is temporarily unavailable. Please try again later.');
+    super('CAMO\'s generation service is temporarily unavailable. Please try again later.');
     this.name = 'AiSpendLimitError';
     this.code = 'AI_SPEND_LIMIT';
     this.reason = reason;
