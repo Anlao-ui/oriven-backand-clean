@@ -179,7 +179,7 @@ const future = () => new Date(Date.now() + 3600e3).toISOString();
     state = url.searchParams.get('state');
     check('B.2 authorize URL is Snap’s, with code flow, client id, exact redirect and the marketing scope',
       url.origin + url.pathname === 'https://accounts.snapchat.com/login/oauth2/authorize' && url.searchParams.get('response_type') === 'code' && url.searchParams.get('client_id') === 'snap-client-id'
-      && url.searchParams.get('redirect_uri') === 'http://localhost:5500/auth/snapchat/callback' && url.searchParams.get('scope') === 'snapchat-marketing-api' && /^[0-9a-f]{32}$/.test(state), r.body.url);
+      && url.searchParams.get('redirect_uri') === 'http://localhost:5500/auth/snapchat/callback' && url.searchParams.get('scope') === 'snapchat-marketing-api' && /^[A-Za-z0-9_-]{40,400}\.[A-Za-z0-9_-]{43}$/.test(state), r.body.url);
     check('B.3 the client secret is never in the URL', !/snap-secret-value/.test(r.body.url));
     const red = await raw('/auth/snapchat?token=' + TA);
     check('B.4 /auth/snapchat redirects to Snap’s consent screen', red.status === 302 && /^https:\/\/accounts\.snapchat\.com\/login\/oauth2\/authorize\?/.test(red.headers.get('location')));

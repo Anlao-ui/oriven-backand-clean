@@ -14,6 +14,7 @@ const cors = require('cors');
 const Stripe = require('stripe');
 const { createClient } = require('@supabase/supabase-js');
 const nodemailer = require('nodemailer');
+const oauthState = require('./services/oauthState');
 const crypto     = require('crypto');
 const path       = require('path');
 const cron       = require('node-cron');
@@ -7790,7 +7791,7 @@ async function _fetchGoogleAdsAccounts(accessToken) {
 }
 
 // State store: random hex â†’ { userId, expires }. Expires after 10 min.
-const _googleOAuthStates = new Map();
+const _googleOAuthStates = oauthState.createStore('google'); // signed state: survives a restart (services/oauthState.js)
 setInterval(function() {
   const now = Date.now();
   for (const [k, v] of _googleOAuthStates.entries()) {
@@ -7805,8 +7806,7 @@ app.get('/api/google/auth-url', async (req, res) => {
   if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET) {
     return res.status(503).json({ error: 'Google OAuth not configured on server' });
   }
-  const state = crypto.randomBytes(16).toString('hex');
-  _googleOAuthStates.set(state, { userId: user.id, expires: Date.now() + 10 * 60 * 1000 });
+  const state = _googleOAuthStates.sign(user.id);
   const params = new URLSearchParams({
     client_id:     GOOGLE_CLIENT_ID,
     redirect_uri:  GOOGLE_REDIRECT_URI,
@@ -7966,6 +7966,7 @@ app.get('/api/google/status', async (req, res) => {
   res.json({
     connected:                        true,
     status,
+    reauth_required:                  status === 'disconnected',
     google_email:                     data.google_email,
     connected_at:                      data.connected_at,
     google_ads_accounts:               data.google_ads_accounts || [],
@@ -8195,8 +8196,7 @@ app.get('/auth/google', async (req, res) => {
     return res.redirect(frontendBase + '/app?google_error=auth_error');
   }
 
-  const state = crypto.randomBytes(16).toString('hex');
-  _googleOAuthStates.set(state, { userId, expires: Date.now() + 10 * 60 * 1000 });
+  const state = _googleOAuthStates.sign(userId);
 
   const params = new URLSearchParams({
     client_id:     GOOGLE_CLIENT_ID,
@@ -8376,7 +8376,7 @@ const TIKTOK_REDIRECT_URI = process.env.TIKTOK_REDIRECT_URI
     ? 'https://oriven-backand-clean.onrender.com/auth/tiktok/callback'
     : 'http://localhost:5500/auth/tiktok/callback');
 
-const _tiktokOAuthStates = new Map();
+const _tiktokOAuthStates = oauthState.createStore('tiktok'); // signed state: survives a restart (services/oauthState.js)
 setInterval(function() {
   const now = Date.now();
   for (const [k, v] of _tiktokOAuthStates.entries()) {
@@ -8937,8 +8937,7 @@ app.get('/auth/tiktok', async (req, res) => {
     return res.redirect(frontendBase + '/app?tiktok_error=auth_error');
   }
 
-  const state = crypto.randomBytes(16).toString('hex');
-  _tiktokOAuthStates.set(state, { userId, expires: Date.now() + 10 * 60 * 1000 });
+  const state = _tiktokOAuthStates.sign(userId);
 
   const params = new URLSearchParams({
     app_id:       TIKTOK_APP_ID,
@@ -8960,8 +8959,7 @@ app.get('/api/tiktok/auth-url', async (req, res) => {
   if (!TIKTOK_APP_ID || !TIKTOK_APP_SECRET) {
     return res.status(503).json({ error: 'TikTok OAuth not configured on server' });
   }
-  const state = crypto.randomBytes(16).toString('hex');
-  _tiktokOAuthStates.set(state, { userId: user.id, expires: Date.now() + 10 * 60 * 1000 });
+  const state = _tiktokOAuthStates.sign(user.id);
   const params = new URLSearchParams({
     app_id:       TIKTOK_APP_ID,
     state:        state,
@@ -9093,7 +9091,7 @@ app.get('/api/tiktok/status', async (req, res) => {
   console.log('[TikTok Status] Querying integrations for user:', user.id);
   const { data, error } = await supabaseAdmin
     .from('integrations')
-    .select('tiktok_display_name, connected_at, token_expiry, tiktok_ads_accounts, active_ad_account')
+    .select('*')
     .eq('user_id', user.id)
     .eq('provider', 'tiktok_ads')
     .maybeSingle();
@@ -9106,6 +9104,8 @@ app.get('/api/tiktok/status', async (req, res) => {
   res.json({
     connected:           !tokenExpired,
     status:              tokenExpired ? 'expired' : 'connected',
+    reauth_required:     !!tokenExpired,
+    active_identity:     data.active_identity      || null,
     tiktok_display_name: data.tiktok_display_name  || null,
     connected_at:        data.connected_at          || null,
     token_expiry:        data.token_expiry           || null,
@@ -9185,7 +9185,7 @@ app.post('/api/tiktok/active-account', async (req, res) => {
 
   const { data: integration, error: fetchErr } = await supabaseAdmin
     .from('integrations')
-    .select('tiktok_ads_accounts')
+    .select('tiktok_ads_accounts, active_ad_account')
     .eq('user_id', user.id)
     .eq('provider', 'tiktok_ads')
     .maybeSingle();
@@ -9209,9 +9209,14 @@ app.post('/api/tiktok/active-account', async (req, res) => {
     currency:      match.currency || null
   };
 
+  // Identities are listed per advertiser: a different advertiser starts
+  // without one (the user picks again from that advertiser's identities).
+  const prevTt = integration.active_ad_account;
+  const ttChanged = !(prevTt && String(prevTt.account_id) === active_ad_account.account_id);
+  const ttUpdate = ttChanged ? { active_ad_account, active_identity: null } : { active_ad_account };
   const { error } = await supabaseAdmin
     .from('integrations')
-    .update({ active_ad_account })
+    .update(ttUpdate)
     .eq('user_id', user.id)
     .eq('provider', 'tiktok_ads');
 
@@ -9220,7 +9225,7 @@ app.post('/api/tiktok/active-account', async (req, res) => {
     return res.status(500).json({ error: 'Could not update active account' });
   }
   console.log('[TikTok ActiveAccount] Set | user:', user.id, '| account:', active_ad_account.account_id, active_ad_account.account_name);
-  res.json({ ok: true, active_ad_account });
+  res.json({ ok: true, active_ad_account, identity_reset: ttChanged });
 });
 
 // GET /api/tiktok/identities -- list TikTok account Identities available on
@@ -9247,13 +9252,23 @@ app.post('/api/tiktok/active-identity', async (req, res) => {
   const user = await getUserFromToken(req);
   if (!user) return res.status(401).json({ error: 'Authentication required' });
 
-  const { identity_id, identity_type, display_name } = req.body || {};
+  const { identity_id, identity_type } = req.body || {};
   if (!identity_id || !identity_type) return res.status(400).json({ error: 'identity_id and identity_type are required' });
 
+  let match;
+  try {
+    const { accessToken, advertiserId } = await _getTikTokAccess(user);
+    const identities = await _fetchTikTokIdentities(accessToken, advertiserId);
+    match = (identities || []).find(function(i) { return String(i.identity_id) === String(identity_id) && String(i.identity_type) === String(identity_type); });
+  } catch (err) {
+    return res.status(err.status || 500).json({ error: err.message, tiktok_code: err.tikTokCode || null });
+  }
+  if (!match) return res.status(403).json({ error: 'That identity is not available on the selected TikTok advertiser account.', code: 'IDENTITY_NOT_ACCESSIBLE' });
+
   const active_identity = {
-    identity_id:   String(identity_id),
-    identity_type: String(identity_type),
-    display_name:  String(display_name || identity_id),
+    identity_id:   String(match.identity_id),
+    identity_type: String(match.identity_type),
+    display_name:  String(match.display_name || match.identity_id),
   };
 
   const { error } = await supabaseAdmin
@@ -9529,7 +9544,7 @@ const META_API_VER = 'v25.0'; // Marketing API v25.0 — the current version (v2
 const META_GRAPH   = 'https://graph.facebook.com/' + META_API_VER;
 
 // CSRF state store â€” same 10-minute expiry pattern as Google / TikTok
-const _metaOAuthStates = new Map();
+const _metaOAuthStates = oauthState.createStore('meta'); // signed state: survives a restart (services/oauthState.js)
 setInterval(function() {
   const now = Date.now();
   for (const [k, v] of _metaOAuthStates.entries()) {
@@ -9831,6 +9846,10 @@ async function _getMetaAccess(user) {
     accountName: active.account_name || accountId,
     pageId:      activePage && activePage.page_id ? String(activePage.page_id) : null,
     pageName:    activePage && activePage.page_name ? activePage.page_name : null,
+    activeAccount: active,
+    // Step 3 of the Ad Platforms flow: the Pixel chosen for THIS ad account
+    // (saved inside active_ad_account, so a new ad account starts without one).
+    activePixel: active.pixel && active.pixel.pixel_id ? active.pixel : null,
   };
 }
 
@@ -10004,8 +10023,7 @@ app.get('/api/meta/auth-url', async (req, res) => {
   if (!META_APP_ID || !META_APP_SECRET) {
     return res.status(503).json({ error: 'Meta OAuth not configured on server' });
   }
-  const state = crypto.randomBytes(16).toString('hex');
-  _metaOAuthStates.set(state, { userId: user.id, expires: Date.now() + 10 * 60 * 1000 });
+  const state = _metaOAuthStates.sign(user.id);
   const params = new URLSearchParams({
     client_id:     META_APP_ID,
     redirect_uri:  META_REDIRECT_URI,
@@ -10043,8 +10061,7 @@ app.get('/auth/meta', async (req, res) => {
     return res.redirect(frontendBase + '/app?meta_error=auth_error');
   }
 
-  const state = crypto.randomBytes(16).toString('hex');
-  _metaOAuthStates.set(state, { userId, expires: Date.now() + 10 * 60 * 1000 });
+  const state = _metaOAuthStates.sign(userId);
 
   const params = new URLSearchParams({
     client_id:     META_APP_ID,
@@ -10206,6 +10223,10 @@ app.get('/api/meta/status', async (req, res) => {
   res.json({
     connected:         !tokenExpired,
     status:            tokenExpired ? 'expired' : 'connected',
+    // Meta long-lived user tokens cannot be refreshed by a server: when one
+    // has expired the user has to log in with Facebook again.
+    reauth_required:   !!tokenExpired,
+    active_pixel:      (data.active_ad_account && data.active_ad_account.pixel) || null,
     meta_user_name:    data.meta_user_name    || null,
     meta_user_id:      data.meta_user_id      || null,
     connected_at:      data.connected_at       || null,
@@ -10290,15 +10311,37 @@ app.post('/api/meta/active-account', async (req, res) => {
     const user = await getUserFromToken(req);
     if (!user) return res.status(401).json({ error: 'Authentication required' });
 
-    const { account_id, account_name, currency } = req.body || {};
+    const { account_id } = req.body || {};
     if (!account_id) return res.status(400).json({ error: 'account_id is required' });
+    const bare = function(id) { const v = String(id || ''); return v.startsWith('act_') ? v.slice(4) : v; };
 
+    // SECURITY (same rule as Google/TikTok/Pinterest): the id is checked
+    // against THIS user's own discovered ad accounts; names come from that
+    // stored record, never from the request.
+    const { data: intg, error: fetchErr } = await supabaseAdmin
+      .from('integrations')
+      .select('meta_ads_accounts, active_ad_account')
+      .eq('user_id', user.id)
+      .eq('provider', 'meta_ads')
+      .maybeSingle();
+    if (fetchErr) return res.status(500).json({ error: 'Database error' });
+    if (!intg) return res.status(404).json({ error: 'Meta Ads not connected' });
+    const match = (intg.meta_ads_accounts || []).find(function(a) { return bare(a.account_id) === bare(account_id); });
+    if (!match) {
+      console.warn('[Meta ActiveAccount] Rejected -- account not in this user\'s accessible accounts | user:', user.id);
+      return res.status(403).json({ error: 'That ad account is not accessible with your connected Meta login.', code: 'ACCOUNT_NOT_ACCESSIBLE' });
+    }
+
+    const prev = intg.active_ad_account || null;
+    const sameAccount = prev && bare(prev.account_id) === bare(match.account_id);
     const active_ad_account = {
       platform:     'meta_ads',
-      account_id:   String(account_id),
-      account_name: String(account_name || ''),
-      currency:     currency || null
+      account_id:   String(match.account_id),
+      account_name: String(match.account_name || ''),
+      currency:     match.currency || null
     };
+    // Pixels belong to an ad account: a different account starts without one.
+    if (sameAccount && prev.pixel) active_ad_account.pixel = prev.pixel;
 
     const { error } = await supabaseAdmin
       .from('integrations')
@@ -10311,8 +10354,8 @@ app.post('/api/meta/active-account', async (req, res) => {
       return res.status(500).json({ error: 'Database error' });
     }
 
-    console.log('[Meta ActiveAccount] Set | user:', user.id, '| account:', account_id, account_name);
-    res.json({ ok: true, active_ad_account });
+    console.log('[Meta ActiveAccount] Set | user:', user.id, '| account:', active_ad_account.account_id, '| pixel reset:', !sameAccount);
+    res.json({ ok: true, active_ad_account, pixel_reset: !sameAccount && !!(prev && prev.pixel) });
   } catch (err) {
     res.status(500).json({ error: err.message || 'Internal server error' });
   }
@@ -10358,12 +10401,23 @@ app.post('/api/meta/active-page', async (req, res) => {
     const user = await getUserFromToken(req);
     if (!user) return res.status(401).json({ error: 'Authentication required' });
 
-    const { page_id, page_name } = req.body || {};
+    const { page_id } = req.body || {};
     if (!page_id) return res.status(400).json({ error: 'page_id is required' });
 
+    const { data: intg, error: fetchErr } = await supabaseAdmin
+      .from('integrations')
+      .select('meta_pages')
+      .eq('user_id', user.id)
+      .eq('provider', 'meta_ads')
+      .maybeSingle();
+    if (fetchErr) return res.status(500).json({ error: 'Database error' });
+    if (!intg) return res.status(404).json({ error: 'Meta Ads not connected' });
+    const match = (intg.meta_pages || []).find(function(p) { return String(p.page_id) === String(page_id); });
+    if (!match) return res.status(403).json({ error: 'That Facebook Page is not available with your connected Meta login.', code: 'PAGE_NOT_ACCESSIBLE' });
+
     const active_page = {
-      page_id:   String(page_id),
-      page_name: String(page_name || '')
+      page_id:   String(match.page_id),
+      page_name: String(match.page_name || '')
     };
 
     const { error } = await supabaseAdmin
@@ -10377,10 +10431,63 @@ app.post('/api/meta/active-page', async (req, res) => {
       return res.status(500).json({ error: 'Database error' });
     }
 
-    console.log('[Meta ActivePage] Set | user:', user.id, '| page:', page_id, page_name);
+    console.log('[Meta ActivePage] Set | user:', user.id, '| page:', active_page.page_id);
     res.json({ ok: true, active_page });
   } catch (err) {
     res.status(500).json({ error: err.message || 'Internal server error' });
+  }
+});
+
+// GET /api/meta/pixels -- step 3 of the Ad Platforms flow: the Meta Pixels
+// (datasets) the ACTIVE ad account can use, read live from Meta
+// (GET /{ad_account_id}/adspixels). Only the active account's own list is
+// shown: CAMO never pairs a Pixel with an account Meta does not list it on.
+// active_pixel_missing = the saved Pixel is no longer on that list (deleted,
+// or access removed), so the user is asked to choose again.
+app.get('/api/meta/pixels', async (req, res) => {
+  try {
+    const user = await getUserFromToken(req);
+    if (!user) return res.status(401).json({ error: 'Authentication required' });
+    const { accessToken, accountId, activePixel } = await _getMetaAccess(user);
+    const data = await _metaFetch('/' + accountId + '/adspixels', accessToken, { fields: 'id,name,last_fired_time', limit: '100' });
+    const pixels = ((data && data.data) || []).map(function(p) {
+      return { pixel_id: String(p.id), pixel_name: p.name || String(p.id), last_fired_time: p.last_fired_time || null };
+    });
+    const missing = !!(activePixel && !pixels.some(function(p) { return p.pixel_id === String(activePixel.pixel_id); }));
+    res.json({ ad_account_id: accountId, pixels, active_pixel: activePixel, active_pixel_missing: missing });
+  } catch (err) {
+    console.error('[meta/pixels]', err.message);
+    res.status(err.status || 500).json({ error: err.message, meta_code: err.metaCode || null });
+  }
+});
+
+// POST /api/meta/active-pixel -- saves the Pixel for the active ad account
+// (inside active_ad_account, so it is dropped when the account changes).
+// Checked live against the account's own Pixel list first.
+app.post('/api/meta/active-pixel', async (req, res) => {
+  try {
+    const user = await getUserFromToken(req);
+    if (!user) return res.status(401).json({ error: 'Authentication required' });
+    const pixelId = String((req.body && req.body.pixel_id) || '').trim();
+    if (!/^\d{5,25}$/.test(pixelId)) return res.status(400).json({ error: 'pixel_id is required' });
+    const { accessToken, accountId, activeAccount } = await _getMetaAccess(user);
+    const data = await _metaFetch('/' + accountId + '/adspixels', accessToken, { fields: 'id,name', limit: '100' });
+    const match = ((data && data.data) || []).find(function(p) { return String(p.id) === pixelId; });
+    if (!match) return res.status(403).json({ error: 'That Pixel is not available on the selected ad account.', code: 'PIXEL_NOT_ACCESSIBLE' });
+    const active_ad_account = Object.assign({}, activeAccount, { pixel: { pixel_id: String(match.id), pixel_name: match.name || String(match.id) } });
+    const { error } = await supabaseAdmin.from('integrations')
+      .update({ active_ad_account })
+      .eq('user_id', user.id)
+      .eq('provider', 'meta_ads');
+    if (error) {
+      console.error('[Meta ActivePixel] DB error:', error.message);
+      return res.status(500).json({ error: 'Database error' });
+    }
+    console.log('[Meta ActivePixel] Set | user:', user.id, '| pixel:', match.id);
+    res.json({ ok: true, active_pixel: active_ad_account.pixel, active_ad_account });
+  } catch (err) {
+    console.error('[meta/active-pixel]', err.message);
+    res.status(err.status || 500).json({ error: err.message, meta_code: err.metaCode || null });
   }
 });
 
@@ -11168,7 +11275,7 @@ function _pinterestBasicAuthHeader() {
 
 // State store: random hex â†’ { userId, expires }. Expires after 10 min.
 // Identical pattern/TTL to _googleOAuthStates.
-const _pinterestOAuthStates = new Map();
+const _pinterestOAuthStates = oauthState.createStore('pinterest'); // signed state: survives a restart (services/oauthState.js)
 setInterval(function() {
   const now = Date.now();
   for (const [k, v] of _pinterestOAuthStates.entries()) {
@@ -11183,8 +11290,7 @@ app.get('/api/pinterest/auth-url', async (req, res) => {
   if (!PINTEREST_APP_ID || !PINTEREST_APP_SECRET) {
     return res.status(503).json({ error: 'Pinterest OAuth not configured on server' });
   }
-  const state = crypto.randomBytes(16).toString('hex');
-  _pinterestOAuthStates.set(state, { userId: user.id, expires: Date.now() + 10 * 60 * 1000 });
+  const state = _pinterestOAuthStates.sign(user.id);
   const params = new URLSearchParams({
     client_id:     PINTEREST_APP_ID,
     redirect_uri:  PINTEREST_REDIRECT_URI,
@@ -11227,8 +11333,7 @@ app.get('/auth/pinterest', async (req, res) => {
     return res.redirect(frontendBase + '/app?pinterest_error=auth_error');
   }
 
-  const state = crypto.randomBytes(16).toString('hex');
-  _pinterestOAuthStates.set(state, { userId, expires: Date.now() + 10 * 60 * 1000 });
+  const state = _pinterestOAuthStates.sign(userId);
 
   const params = new URLSearchParams({
     client_id:     PINTEREST_APP_ID,
@@ -11435,6 +11540,7 @@ app.get('/api/pinterest/status', async (req, res) => {
   res.json({
     connected:                           true,
     status,
+    reauth_required:                     status === 'disconnected',
     connected_at:                        data.connected_at,
     pinterest_ads_accounts:              data.pinterest_ads_accounts || [],
     pinterest_ads_accounts_status:       pinterestAccountsStatus,
@@ -11982,14 +12088,13 @@ const _snapCfg = () => SNAP.config(process.env);
 const SNAP_LABEL = 'Snapchat Ads';
 
 // state → { userId, expires } (10 minutes, single use) — same as Pinterest.
-const _snapchatOAuthStates = new Map();
+const _snapchatOAuthStates = oauthState.createStore('snapchat'); // signed state: survives a restart (services/oauthState.js)
 setInterval(function() {
   const now = Date.now();
   for (const [k, v] of _snapchatOAuthStates.entries()) if (v.expires < now) _snapchatOAuthStates.delete(k);
 }, 5 * 60 * 1000).unref();
 function _snapNewState(userId) {
-  const state = crypto.randomBytes(16).toString('hex');
-  _snapchatOAuthStates.set(state, { userId, createdAt: Date.now(), expires: Date.now() + 10 * 60 * 1000 });
+  const state = _snapchatOAuthStates.sign(userId);
   return state;
 }
 // Callback bookkeeping for diagnosis (memory only, 15 minutes): states that
@@ -12242,6 +12347,7 @@ app.get('/api/snapchat/status', async (req, res) => {
   }
   res.json({
     connected: true, configured: cfg.configured, status, connected_at: data.connected_at,
+    reauth_required: status === 'disconnected' || !!(accountsStatus && accountsStatus.code === 'RECONNECT_REQUIRED'),
     snapchat_ads_accounts: accounts,
     snapchat_ads_accounts_status: accountsStatus,
     active_ad_account: data.active_ad_account || null,
@@ -12721,9 +12827,9 @@ app.get('/api/setup/meta/tracking/health', async (req, res) => {
   const user = await getUserFromToken(req);
   if (!user) return res.status(401).json({ error: 'Authentication required' });
   try {
-    const { accessToken, accountId } = await _getMetaAccess(user);
+    const { accessToken, accountId, activePixel } = await _getMetaAccess(user);
     const client = _metaClientFor(accessToken);
-    const pixel = await metaSetupAdapter.findExistingPixel(client, accountId);
+    const pixel = activePixel ? { id: activePixel.pixel_id, name: activePixel.pixel_name } : await metaSetupAdapter.findExistingPixel(client, accountId);
     if (!pixel) return res.json({ exists: false, installed: false, receivingEvents: false, lastFiredAt: null, pixel: null });
     const health = await metaSetupAdapter.checkPixelHealth(client, pixel.id);
     // the real pixel id/name Meta returned (Advertising Settings shows it)
@@ -12864,9 +12970,9 @@ app.post('/api/setup/meta/conversions', async (req, res) => {
   const user = await getUserFromToken(req);
   if (!user) return res.status(401).json({ error: 'Authentication required' });
   try {
-    const { accessToken, accountId } = await _getMetaAccess(user);
+    const { accessToken, accountId, activePixel } = await _getMetaAccess(user);
     const client = _metaClientFor(accessToken);
-    const pixel = await metaSetupAdapter.findExistingPixel(client, accountId);
+    const pixel = activePixel ? { id: activePixel.pixel_id, name: activePixel.pixel_name } : await metaSetupAdapter.findExistingPixel(client, accountId);
     if (!pixel) { const e = new setupErrors.SetupError(setupErrors.CODE.TRACKING_REQUIRED, 'Set up the Meta Pixel before configuring the Conversions API.'); throw e; }
     const result = await setupErrors.withPlatformRetry('meta', () => metaSetupAdapter.sendServerEvent(client, pixel.id, [{
       eventName: req.body.eventName || 'PageView',
