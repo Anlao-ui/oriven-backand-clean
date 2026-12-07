@@ -27,17 +27,45 @@ const TA = 'tok_flow_a', TB = 'tok_flow_b';
 const json = (o, status) => new Response(JSON.stringify(o), { status: status || 200, headers: { 'Content-Type': 'application/json' } });
 
 // ── Fake Meta Graph + TikTok ──
-const F = { pixels: { act_111: [{ id: '900001', name: 'Shop pixel' }, { id: '900002', name: 'Blog pixel' }], act_222: [{ id: '900009', name: 'Other pixel' }] }, metaCalls: [], ttIdentities: { '7001': [{ identity_id: 'id-1', identity_type: 'BC_AUTH_TT', display_name: 'Brand TT' }], '7002': [{ identity_id: 'id-9', identity_type: 'TT_USER', display_name: 'Second' }] } };
+const F = {
+  pixels: {
+    act_111: [{ id: '900001', name: 'Shop pixel', owner_ad_account: { id: 'act_111' } }, { id: '900002', name: 'Blog pixel', owner_business: { id: 'biz9', name: 'Agency BM' } }],
+    act_222: [{ id: '900009', name: 'Other pixel', owner_ad_account: { id: 'act_222' } }],
+    act_333: [], act_444: [],
+  },
+  // The pages this login can work on (/me/accounts), with its tasks on each.
+  mine: [
+    { id: '101', name: 'Shop Page', category: 'Shop', tasks: ['ADVERTISE', 'ANALYZE'] },
+    { id: '102', name: 'Blog Page', category: 'Blog', tasks: ['MANAGE', 'ADVERTISE'] },
+    { id: '103', name: 'Partner Page', category: 'Brand', tasks: ['ADVERTISE'] },
+    { id: '104', name: 'Read-only Page', category: 'Brand', tasks: ['ANALYZE'] },
+    { id: '105', name: 'Unrelated Page', category: 'Hobby', tasks: ['ADVERTISE'] },
+  ],
+  // Ad account → owning Business; Business → owned / client (shared) pages.
+  acctBiz: { act_111: { id: 'biz1', name: 'Shop BM' }, act_222: { id: 'biz2', name: 'Blog BM' }, act_444: { id: 'biz4', name: 'Locked BM' } },
+  owned: { biz1: [{ id: '101', name: 'Shop Page' }, { id: '104', name: 'Read-only Page' }, { id: '106', name: 'Team Page' }], biz2: [{ id: '102', name: 'Blog Page' }] },
+  client: { biz1: [{ id: '103', name: 'Partner Page' }], biz2: [] },
+  metaCalls: [],
+  ttIdentities: { '7001': [{ identity_id: 'id-1', identity_type: 'BC_AUTH_TT', display_name: 'Brand TT' }], '7002': [{ identity_id: 'id-9', identity_type: 'TT_USER', display_name: 'Second' }] },
+};
 H.net.handler = async (url, opts) => {
   const u = new URL(url);
   if (u.host === 'graph.facebook.com') {
     F.metaCalls.push(u.pathname);
     if (u.pathname.endsWith('/oauth/access_token')) return json({ access_token: 'meta-long-token', expires_in: 5184000 });
     if (u.pathname.endsWith('/me')) return json({ id: 'fb-user-1', name: 'Fake User' });
-    if (u.pathname.endsWith('/me/adaccounts')) return json({ data: [{ id: 'act_111', name: 'Shop', currency: 'EUR', account_status: 1 }, { id: 'act_222', name: 'Second', currency: 'EUR', account_status: 1 }] });
-    if (u.pathname.endsWith('/me/accounts')) return json({ data: [{ id: 'page-1', name: 'Shop Page', category: 'Shop', tasks: ['ADVERTISE'] }] });
-    const m = u.pathname.match(/\/(act_\d+)\/adspixels$/);
+    if (u.pathname.endsWith('/me/adaccounts')) return json({ data: ['111', '222', '333', '444'].map((n) => ({ id: 'act_' + n, name: { 111: 'Shop', 222: 'Second', 333: 'Personal', 444: 'Locked' }[n], currency: 'EUR', account_status: 1 })) });
+    if (u.pathname.endsWith('/me/accounts')) return json({ data: F.mine });
+    let m = u.pathname.match(/\/(act_\d+)\/adspixels$/);
     if (m) return json({ data: F.pixels[m[1]] || [] });
+    m = u.pathname.match(/\/v[\d.]+\/(act_\d+)$/);
+    if (m) return json(Object.assign({ id: m[1] }, F.acctBiz[m[1]] ? { business: F.acctBiz[m[1]] } : {}));
+    m = u.pathname.match(/\/(biz\d+)\/(owned_pages|client_pages)$/);
+    if (m) {
+      const src = m[2] === 'owned_pages' ? F.owned : F.client;
+      if (!src[m[1]]) return json({ error: { message: '(#200) Requires business_management permission to manage the object', code: 200 } }, 403);
+      return json({ data: src[m[1]] });
+    }
     return json({ error: { message: 'unexpected fake call ' + u.pathname, code: 100 } }, 400);
   }
   if (u.host === 'business-api.tiktok.com') {
@@ -86,33 +114,70 @@ const row = (uid, prov) => H.rows('integrations').find((r) => r.user_id === uid 
   // ── B. Meta: account → page → pixel ──
   log('\nB. Meta: ad account → Page → Pixel');
   {
+    const ids = (b) => (b.pages || []).map((p) => p.page_id).join();
     let r = await H.call('GET', '/api/meta/status', TA);
-    check('B.1 status after connect: accounts and pages saved, nothing chosen yet, no reconnect needed', r.body.connected === true && r.body.meta_ads_accounts.length === 2 && r.body.meta_pages.length === 1 && !r.body.active_ad_account && !r.body.active_pixel && r.body.reauth_required === false, r.body);
+    check('B.1 status after connect: accounts saved, nothing chosen yet, no reconnect needed', r.body.connected === true && r.body.meta_ads_accounts.length === 4 && !r.body.active_ad_account && !r.body.active_pixel && r.body.reauth_required === false, r.body);
+    r = await H.call('GET', '/api/meta/pages', TA);
+    check('B.2 no Pages are listed before an ad account is chosen', r.status === 400 && !r.body.pages, r.body);
     r = await H.call('POST', '/api/meta/active-account', TA, { account_id: 'act_999', account_name: 'Not mine' });
-    check('B.2 an ad account this login cannot reach is refused (403)', r.status === 403 && !row(A.id, 'meta_ads').active_ad_account, r.body);
+    check('B.3 an ad account this login cannot reach is refused (403)', r.status === 403 && !row(A.id, 'meta_ads').active_ad_account, r.body);
     r = await H.call('POST', '/api/meta/active-account', TA, { account_id: 'act_111', account_name: 'Spoofed name' });
-    check('B.3 step 1: the account is saved with Meta’s own name (not the request’s)', r.status === 200 && row(A.id, 'meta_ads').active_ad_account.account_id === 'act_111' && row(A.id, 'meta_ads').active_ad_account.account_name === 'Shop', r.body);
+    check('B.4 step 1: the account is saved with Meta’s own name (not the request’s)', r.status === 200 && row(A.id, 'meta_ads').active_ad_account.account_id === 'act_111' && row(A.id, 'meta_ads').active_ad_account.account_name === 'Shop', r.body);
+
+    r = await H.call('GET', '/api/meta/pages', TA);
+    const by = (id) => r.body.pages.find((p) => p.page_id === id) || {};
+    check('B.5 Pages come from the ad account’s Business (owned + shared with it), read through AdAccount.business', r.status === 200 && r.body.basis === 'business' && r.body.business.name === 'Shop BM' && F.metaCalls.includes('/v25.0/biz1/owned_pages') && F.metaCalls.includes('/v25.0/biz1/client_pages'), r.body);
+    check('B.6 unrelated Pages the login can use are NOT listed (102 belongs to another Business, 105 to none)', !/(^|,)(102|105)(,|$)/.test(ids(r.body)), ids(r.body));
+    check('B.7 owned Page listed as owned and usable', by('101').relation === 'owned' && by('101').usable === true, by('101'));
+    check('B.8 a Page shared with the Business (partner/client access) is kept, labelled shared', by('103').relation === 'shared' && by('103').usable === true, by('103'));
+    check('B.9 a linked Page the login may not advertise for is listed but not usable, with the reason', by('104').usable === false && /advertising/.test(by('104').reason), by('104'));
+    check('B.10 a linked Page not assigned to this login is listed but not usable, with what to do', by('106').usable === false && /assign/i.test(by('106').reason), by('106'));
+    check('B.11 usable Pages come first', r.body.pages[0].usable === true && r.body.pages[1].usable === true && r.body.pages.slice(2).every((p) => !p.usable), ids(r.body));
+
+    r = await H.call('POST', '/api/meta/active-page', TA, { page_id: '105' });
+    check('B.12 saving an unrelated Page is refused by the server (PAGE_NOT_LINKED)', r.status === 403 && r.body.code === 'PAGE_NOT_LINKED' && !row(A.id, 'meta_ads').active_page, r.body);
+    r = await H.call('POST', '/api/meta/active-page', TA, { page_id: '104' });
+    check('B.13 saving a linked Page the login can’t advertise for is refused (PAGE_NOT_USABLE)', r.status === 403 && r.body.code === 'PAGE_NOT_USABLE' && !row(A.id, 'meta_ads').active_page, r.body);
     r = await H.call('POST', '/api/meta/active-page', TA, { page_id: 'page-x' });
-    check('B.4 a Page this login cannot use is refused (403)', r.status === 403 && !row(A.id, 'meta_ads').active_page, r.body);
-    r = await H.call('POST', '/api/meta/active-page', TA, { page_id: 'page-1' });
-    check('B.5 step 2: the Page is saved', r.status === 200 && row(A.id, 'meta_ads').active_page.page_id === 'page-1');
+    check('B.14 a malformed Page id is refused (400)', r.status === 400);
+    r = await H.call('POST', '/api/meta/active-page', TA, { page_id: '103' });
+    check('B.15 step 2: a shared Page is saved with its relation and ad account', r.status === 200 && row(A.id, 'meta_ads').active_page.page_id === '103' && row(A.id, 'meta_ads').active_page.relation === 'shared' && row(A.id, 'meta_ads').active_page.ad_account_id === 'act_111', r.body);
+
     r = await H.call('GET', '/api/meta/pixels', TA);
-    check('B.6 step 3: the Pixels listed are the ACTIVE ad account’s own (live from Meta)', r.status === 200 && r.body.ad_account_id === 'act_111' && r.body.pixels.map((p) => p.pixel_id).join() === '900001,900002' && F.metaCalls.includes('/v25.0/act_111/adspixels'), r.body);
+    check('B.16 step 3: the Pixels listed are the ACTIVE ad account’s own edge (live from Meta)', r.status === 200 && r.body.ad_account_id === 'act_111' && r.body.pixels.map((p) => p.pixel_id).join() === '900001,900002' && F.metaCalls.includes('/v25.0/act_111/adspixels'), r.body);
+    check('B.17 Pixel ownership shown where Meta returns it (own account vs. another Business)', r.body.pixels[0].relation === 'owned' && r.body.pixels[1].relation === 'business' && r.body.pixels[1].owner_business_name === 'Agency BM', r.body.pixels);
     r = await H.call('POST', '/api/meta/active-pixel', TA, { pixel_id: '900009' });
-    check('B.7 a Pixel of another ad account is refused (403)', r.status === 403 && !row(A.id, 'meta_ads').active_ad_account.pixel, r.body);
+    check('B.18 a Pixel of another ad account is refused (403)', r.status === 403 && !row(A.id, 'meta_ads').active_ad_account.pixel, r.body);
     r = await H.call('POST', '/api/meta/active-pixel', TA, { pixel_id: '900002' });
-    check('B.8 the Pixel is saved with the ad account', r.status === 200 && row(A.id, 'meta_ads').active_ad_account.pixel.pixel_id === '900002');
+    check('B.19 the Pixel is saved with the ad account', r.status === 200 && row(A.id, 'meta_ads').active_ad_account.pixel.pixel_id === '900002');
     r = await H.call('GET', '/api/meta/status', TA);
-    check('B.9 a reload restores account, Page and Pixel from the server', r.body.active_ad_account.account_id === 'act_111' && r.body.active_page.page_id === 'page-1' && r.body.active_pixel.pixel_id === '900002');
+    check('B.20 a reload restores account, Page and Pixel from the server', r.body.active_ad_account.account_id === 'act_111' && r.body.active_page.page_id === '103' && r.body.active_pixel.pixel_id === '900002');
     r = await H.call('POST', '/api/meta/active-account', TA, { account_id: 'act_111' });
-    check('B.10 choosing the same account again keeps its Pixel', r.status === 200 && row(A.id, 'meta_ads').active_ad_account.pixel && row(A.id, 'meta_ads').active_ad_account.pixel.pixel_id === '900002');
+    check('B.21 choosing the same account again keeps its Page and Pixel', r.status === 200 && row(A.id, 'meta_ads').active_ad_account.pixel.pixel_id === '900002' && row(A.id, 'meta_ads').active_page.page_id === '103');
     F.pixels.act_111 = [{ id: '900001', name: 'Shop pixel' }];
     r = await H.call('GET', '/api/meta/pixels', TA);
-    check('B.11 a saved Pixel that Meta no longer lists is reported (deleted / access removed)', r.body.active_pixel_missing === true, r.body);
+    check('B.22 a saved Pixel that Meta no longer lists is reported (deleted / access removed)', r.body.active_pixel_missing === true, r.body);
+    F.client.biz1 = [];
+    r = await H.call('GET', '/api/meta/pages', TA);
+    check('B.23 a saved Page that is no longer shared with the Business is reported', r.body.active_page_missing === true, r.body);
+    F.client.biz1 = [{ id: '103', name: 'Partner Page' }];
+
     r = await H.call('POST', '/api/meta/active-account', TA, { account_id: 'act_222' });
-    check('B.12 another ad account starts without a Pixel (it belonged to the old account); the Page stays', r.status === 200 && r.body.pixel_reset === true && !row(A.id, 'meta_ads').active_ad_account.pixel && row(A.id, 'meta_ads').active_page.page_id === 'page-1', r.body);
+    check('B.24 another ad account: its Pixel and the Page that isn’t linked to it are cleared', r.status === 200 && r.body.pixel_reset === true && r.body.page_reset === true && !row(A.id, 'meta_ads').active_ad_account.pixel && !row(A.id, 'meta_ads').active_page, r.body);
+    r = await H.call('GET', '/api/meta/pages', TA);
+    check('B.25 the new account lists only its own Business’s Pages', ids(r.body) === '102', ids(r.body));
+    await H.call('POST', '/api/meta/active-page', TA, { page_id: '102' });
+
+    r = await H.call('POST', '/api/meta/active-account', TA, { account_id: 'act_333' });
+    r = await H.call('GET', '/api/meta/pages', TA);
+    check('B.26 personal ad account (no Business): the login’s advertisable Pages, labelled as such with the reason', r.body.basis === 'personal' && /personal ad account/.test(r.body.note) && r.body.pages.filter((p) => p.usable).map((p) => p.page_id).sort().join() === '101,102,103,105' && r.body.pages.every((p) => p.relation === 'personal'), r.body);
+    check('B.27 the Page stayed for the personal account because the login can still advertise for it', row(A.id, 'meta_ads').active_page && row(A.id, 'meta_ads').active_page.page_id === '102');
+    r = await H.call('POST', '/api/meta/active-account', TA, { account_id: 'act_444' });
+    r = await H.call('GET', '/api/meta/pages', TA);
+    check('B.28 Business Pages unreadable → “unverified”, said plainly (never presented as linked)', r.status === 200 && r.body.basis === 'unverified' && /couldn’t read/.test(r.body.note) && r.body.pages.every((p) => p.relation === 'unverified'), r.body);
     r = await H.call('POST', '/api/meta/active-pixel', TA, { pixel_id: 'abc' });
-    check('B.13 an invalid Pixel id is refused (400)', r.status === 400);
+    check('B.29 an invalid Pixel id is refused (400)', r.status === 400);
+    await H.call('POST', '/api/meta/active-account', TA, { account_id: 'act_111' });
   }
 
   // ── C. TikTok ──
@@ -148,7 +213,7 @@ const row = (uid, prov) => H.rows('integrations').find((r) => r.user_id === uid 
     r = await H.call('GET', '/api/meta/status', TB);
     check('D.4 user B sees no Meta connection of user A', r.body.connected === false && !r.body.active_ad_account);
     r = await H.call('POST', '/api/meta/active-account', TB, { account_id: 'act_111' });
-    check('D.5 user B cannot select user A’s ad account', r.status === 404 && row(A.id, 'meta_ads').active_ad_account.account_id === 'act_222');
+    check('D.5 user B cannot select user A’s ad account', r.status === 404 && row(A.id, 'meta_ads').active_ad_account.account_id === 'act_111');
     r = await H.call('POST', '/api/meta/active-pixel', TB, { pixel_id: '900001' });
     check('D.6 user B cannot set a Pixel (no connection of their own)', r.status >= 400 && !row(A.id, 'meta_ads').active_ad_account.pixel);
     const leaked = JSON.stringify((await H.call('GET', '/api/meta/status', TA)).body) + JSON.stringify((await H.call('GET', '/api/google/status', TA)).body);

@@ -9890,6 +9890,88 @@ async function _fetchMetaPages(accessToken) {
   });
 }
 
+// ── Which Facebook Pages belong with the SELECTED ad account ──────────────
+// /me/accounts alone is every Page the login can work on, which is not the
+// same as "Pages for this ad account". Meta's documented relationship is
+// the ad account's owning Business (AdAccount.business) and that Business's
+// Page assets:
+//   GET /{business}/owned_pages   "all Facebook pages owned by this business"
+//   GET /{business}/client_pages  "client-owned pages this business has access to"
+//                                 (partner / agency access)
+// A Page from those lists can only be used by CAMO when the connected login
+// may advertise for it (/me/accounts tasks include ADVERTISE or MANAGE),
+// because CAMO creates ads with that login's token.
+// Personal ad accounts (no Business) have no Page link in Meta's API; then
+// the Pages the login can advertise for are listed and labelled as such.
+// AdAccount/promote_pages ("pages that have been promoted") is not used: it
+// needs pages_manage_ads, which CAMO does not request, and only covers
+// Pages that already ran ads.
+async function _metaFetchAll(path, accessToken, params, maxPages) {
+  let out = [], after = null;
+  for (let i = 0; i < (maxPages || 5); i++) {
+    const d = await _metaFetch(path, accessToken, Object.assign({}, params, after ? { after: after } : {}));
+    out = out.concat((d && d.data) || []);
+    after = d && d.paging && d.paging.next && d.paging.cursors && d.paging.cursors.after;
+    if (!after) break;
+  }
+  return out;
+}
+function _metaCanAdvertise(tasks) {
+  return Array.isArray(tasks) && (tasks.indexOf('ADVERTISE') !== -1 || tasks.indexOf('MANAGE') !== -1);
+}
+async function _metaPagesForAccount(accessToken, accountId) {
+  const mineRaw = await _metaFetchAll('/me/accounts', accessToken, { fields: 'id,name,category,tasks', limit: '100' });
+  const mine = mineRaw.map(function(p) { return { page_id: String(p.id), page_name: p.name || '', category: p.category || '', tasks: p.tasks || [] }; });
+  const mineById = new Map(mine.map(function(p) { return [p.page_id, p]; }));
+  let business = null, basis = 'personal', note = null;
+  try {
+    const acct = await _metaFetch('/' + accountId, accessToken, { fields: 'business{id,name}' });
+    if (acct && acct.business && acct.business.id) business = { id: String(acct.business.id), name: acct.business.name || '' };
+  } catch (e) {
+    if (e.status === 401) throw e;
+    basis = 'unverified';
+    note = 'Meta didn’t tell CAMO which Business owns this ad account, so these are the Pages your login can advertise for. Check that the Page belongs with this ad account.';
+  }
+  const linked = new Map();
+  if (business) {
+    basis = 'business';
+    let readable = 0;
+    for (const [edge, relation] of [['owned_pages', 'owned'], ['client_pages', 'shared']]) {
+      try {
+        const rows = await _metaFetchAll('/' + business.id + '/' + edge, accessToken, { fields: 'id,name,category', limit: '100' });
+        readable++;
+        rows.forEach(function(r) { const id = String(r.id); if (!linked.has(id)) linked.set(id, { relation: relation, page_name: r.name || '', category: r.category || '' }); });
+      } catch (e) { if (e.status === 401) throw e; }
+    }
+    if (!readable) {
+      basis = 'unverified';
+      note = 'CAMO couldn’t read the Pages of ' + (business.name || 'the Business') + ' that owns this ad account (your login may not have access to its Business settings). These are the Pages your login can advertise for. Check that the Page belongs with this ad account.';
+    }
+  } else if (basis === 'personal') {
+    note = 'This is a personal ad account (not in a Business portfolio). Meta doesn’t link Pages to personal ad accounts, so CAMO lists the Pages your login can advertise for.';
+  }
+  let pages;
+  if (basis === 'business') {
+    pages = Array.from(linked.entries()).map(function([id, l]) {
+      const m = mineById.get(id);
+      const usable = !!m && _metaCanAdvertise(m.tasks);
+      return {
+        page_id: id, page_name: l.page_name || (m && m.page_name) || id, category: l.category || (m && m.category) || '',
+        relation: l.relation, usable: usable,
+        reason: usable ? null : (!m ? 'Your Meta login isn’t assigned to this Page. A Business admin can assign it to you in Business settings → Pages.' : 'Your role on this Page doesn’t include advertising.')
+      };
+    });
+  } else {
+    pages = mine.map(function(m) {
+      const usable = _metaCanAdvertise(m.tasks);
+      return { page_id: m.page_id, page_name: m.page_name || m.page_id, category: m.category, relation: basis, usable: usable, reason: usable ? null : 'Your role on this Page doesn’t include advertising.' };
+    });
+  }
+  const rank = { owned: 0, shared: 1, personal: 2, unverified: 2 };
+  pages.sort(function(a, b) { return (b.usable - a.usable) || (rank[a.relation] - rank[b.relation]) || String(a.page_name).localeCompare(String(b.page_name)); });
+  return { business: business, basis: basis, note: note, pages: pages, mine: mine };
+}
+
 // ── Helper: map Oriven's freeform AI-generated CTA text to one of Meta's
 // fixed call_to_action_type enum values. Falls back to LEARN_MORE (valid
 // for every objective this pipeline uses) when nothing matches. ──
@@ -10320,7 +10402,7 @@ app.post('/api/meta/active-account', async (req, res) => {
     // stored record, never from the request.
     const { data: intg, error: fetchErr } = await supabaseAdmin
       .from('integrations')
-      .select('meta_ads_accounts, active_ad_account')
+      .select('meta_ads_accounts, active_ad_account, active_page, access_token')
       .eq('user_id', user.id)
       .eq('provider', 'meta_ads')
       .maybeSingle();
@@ -10343,9 +10425,24 @@ app.post('/api/meta/active-account', async (req, res) => {
     // Pixels belong to an ad account: a different account starts without one.
     if (sameAccount && prev.pixel) active_ad_account.pixel = prev.pixel;
 
+    // Pages belong with an ad account too (through its Business): on a new
+    // account the saved Page stays only if it is on that account's list.
+    // If Meta can't be asked right now the Page is kept and GET
+    // /api/meta/pages flags it once the list can be read.
+    const update = { active_ad_account };
+    let page_reset = false;
+    const ap = intg.active_page;
+    if (!sameAccount && ap && ap.page_id) {
+      try {
+        const r = await _metaPagesForAccount(intg.access_token, 'act_' + bare(match.account_id));
+        if (!r.pages.some(function(p) { return p.usable && p.page_id === String(ap.page_id); })) { update.active_page = null; page_reset = true; }
+        else update.active_page = Object.assign({}, ap, { ad_account_id: 'act_' + bare(match.account_id) });
+      } catch (e) { console.warn('[Meta ActiveAccount] Page re-check skipped:', e.message); }
+    }
+
     const { error } = await supabaseAdmin
       .from('integrations')
-      .update({ active_ad_account })
+      .update(update)
       .eq('user_id', user.id)
       .eq('provider', 'meta_ads');
 
@@ -10355,86 +10452,59 @@ app.post('/api/meta/active-account', async (req, res) => {
     }
 
     console.log('[Meta ActiveAccount] Set | user:', user.id, '| account:', active_ad_account.account_id, '| pixel reset:', !sameAccount);
-    res.json({ ok: true, active_ad_account, pixel_reset: !sameAccount && !!(prev && prev.pixel) });
+    res.json({ ok: true, active_ad_account, pixel_reset: !sameAccount && !!(prev && prev.pixel), page_reset });
   } catch (err) {
     res.status(500).json({ error: err.message || 'Internal server error' });
   }
 });
 
-// GET /api/meta/pages â€” re-fetch accessible Facebook Pages from Facebook
+// GET /api/meta/pages — the Facebook Pages that belong with the SELECTED
+// ad account (see _metaPagesForAccount), each with its relation (owned /
+// shared with the account's Business, or personal / unverified) and whether
+// the connected login can advertise for it.
 app.get('/api/meta/pages', async (req, res) => {
   try {
     const user = await getUserFromToken(req);
     if (!user) return res.status(401).json({ error: 'Authentication required' });
-
-    const { data: intg, error: fetchErr } = await supabaseAdmin
-      .from('integrations')
-      .select('access_token, token_expiry')
-      .eq('user_id', user.id)
-      .eq('provider', 'meta_ads')
-      .maybeSingle();
-
-    if (fetchErr) return res.status(500).json({ error: 'Database error' });
-    if (!intg)    return res.status(404).json({ error: 'Meta Ads not connected' });
-    if (intg.token_expiry && new Date(intg.token_expiry) < new Date()) {
-      return res.status(401).json({ error: 'Meta token expired â€” reconnect Meta Ads' });
-    }
-
-    const pages = await _fetchMetaPages(intg.access_token);
-
-    await supabaseAdmin.from('integrations')
-      .update({ meta_pages: pages })
-      .eq('user_id', user.id)
-      .eq('provider', 'meta_ads');
-
-    res.json({ pages });
+    const { accessToken, accountId } = await _getMetaAccess(user);
+    const { data: row } = await supabaseAdmin.from('integrations').select('active_page').eq('user_id', user.id).eq('provider', 'meta_ads').maybeSingle();
+    const r = await _metaPagesForAccount(accessToken, accountId);
+    await supabaseAdmin.from('integrations').update({ meta_pages: r.mine }).eq('user_id', user.id).eq('provider', 'meta_ads');
+    const ap = row && row.active_page && row.active_page.page_id ? row.active_page : null;
+    const missing = !!(ap && !r.pages.some(function(p) { return p.usable && p.page_id === String(ap.page_id); }));
+    res.json({ ad_account_id: accountId, business: r.business, basis: r.basis, note: r.note, pages: r.pages, active_page: ap, active_page_missing: missing });
   } catch (err) {
     console.error('[meta/pages]', err.message);
     res.status(err.status || 500).json({ error: err.message, meta_code: err.metaCode || null });
   }
 });
 
-// POST /api/meta/active-page â€” set the active Facebook Page for a user
-// (required for building an Ad Creative's object_story_spec.page_id)
+// POST /api/meta/active-page — set the Facebook Page for the selected ad
+// account (required for an Ad Creative's object_story_spec.page_id).
+// Checked live: the Page must be on the selected ad account's Page list
+// and the connected login must be able to advertise for it.
 app.post('/api/meta/active-page', async (req, res) => {
   try {
     const user = await getUserFromToken(req);
     if (!user) return res.status(401).json({ error: 'Authentication required' });
-
-    const { page_id } = req.body || {};
-    if (!page_id) return res.status(400).json({ error: 'page_id is required' });
-
-    const { data: intg, error: fetchErr } = await supabaseAdmin
-      .from('integrations')
-      .select('meta_pages')
-      .eq('user_id', user.id)
-      .eq('provider', 'meta_ads')
-      .maybeSingle();
-    if (fetchErr) return res.status(500).json({ error: 'Database error' });
-    if (!intg) return res.status(404).json({ error: 'Meta Ads not connected' });
-    const match = (intg.meta_pages || []).find(function(p) { return String(p.page_id) === String(page_id); });
-    if (!match) return res.status(403).json({ error: 'That Facebook Page is not available with your connected Meta login.', code: 'PAGE_NOT_ACCESSIBLE' });
-
-    const active_page = {
-      page_id:   String(match.page_id),
-      page_name: String(match.page_name || '')
-    };
-
-    const { error } = await supabaseAdmin
-      .from('integrations')
-      .update({ active_page })
-      .eq('user_id', user.id)
-      .eq('provider', 'meta_ads');
-
+    const pageId = String((req.body && req.body.page_id) || '').trim();
+    if (!/^\d{3,25}$/.test(pageId)) return res.status(400).json({ error: 'page_id is required' });
+    const { accessToken, accountId } = await _getMetaAccess(user);
+    const r = await _metaPagesForAccount(accessToken, accountId);
+    const match = r.pages.find(function(p) { return p.page_id === pageId; });
+    if (!match) return res.status(403).json({ error: 'That Facebook Page isn’t linked to the selected ad account.', code: 'PAGE_NOT_LINKED' });
+    if (!match.usable) return res.status(403).json({ error: match.reason || 'Your Meta login can’t advertise for that Page.', code: 'PAGE_NOT_USABLE' });
+    const active_page = { page_id: match.page_id, page_name: String(match.page_name || ''), relation: match.relation, ad_account_id: accountId };
+    const { error } = await supabaseAdmin.from('integrations').update({ active_page, meta_pages: r.mine }).eq('user_id', user.id).eq('provider', 'meta_ads');
     if (error) {
       console.error('[Meta ActivePage] DB error:', error.message);
       return res.status(500).json({ error: 'Database error' });
     }
-
-    console.log('[Meta ActivePage] Set | user:', user.id, '| page:', active_page.page_id);
+    console.log('[Meta ActivePage] Set | user:', user.id, '| page:', active_page.page_id, '| relation:', match.relation);
     res.json({ ok: true, active_page });
   } catch (err) {
-    res.status(500).json({ error: err.message || 'Internal server error' });
+    console.error('[meta/active-page]', err.message);
+    res.status(err.status || 500).json({ error: err.message, meta_code: err.metaCode || null });
   }
 });
 
@@ -10449,9 +10519,17 @@ app.get('/api/meta/pixels', async (req, res) => {
     const user = await getUserFromToken(req);
     if (!user) return res.status(401).json({ error: 'Authentication required' });
     const { accessToken, accountId, activePixel } = await _getMetaAccess(user);
-    const data = await _metaFetch('/' + accountId + '/adspixels', accessToken, { fields: 'id,name,last_fired_time', limit: '100' });
-    const pixels = ((data && data.data) || []).map(function(p) {
-      return { pixel_id: String(p.id), pixel_name: p.name || String(p.id), last_fired_time: p.last_fired_time || null };
+    // /{ad_account}/adspixels is the ad account's own Pixel edge: Pixels the
+    // account can use (its own, or shared to it). Never the login's other
+    // Pixels. Ownership is shown where Meta returns it.
+    let rows;
+    try { rows = await _metaFetchAll('/' + accountId + '/adspixels', accessToken, { fields: 'id,name,last_fired_time,owner_ad_account{id},owner_business{id,name}', limit: '100' }, 3); }
+    catch (e) { if (e.status === 401) throw e; rows = await _metaFetchAll('/' + accountId + '/adspixels', accessToken, { fields: 'id,name,last_fired_time', limit: '100' }, 3); }
+    const pixels = rows.map(function(p) {
+      const ownAcct = p.owner_ad_account && p.owner_ad_account.id ? String(p.owner_ad_account.id) : null;
+      const ownBiz = p.owner_business && p.owner_business.id ? { id: String(p.owner_business.id), name: p.owner_business.name || '' } : null;
+      const relation = ownAcct ? (ownAcct.replace(/^act_/, '') === accountId.replace(/^act_/, '') ? 'owned' : 'shared') : (ownBiz ? 'business' : null);
+      return { pixel_id: String(p.id), pixel_name: p.name || String(p.id), last_fired_time: p.last_fired_time || null, relation: relation, owner_business_name: ownBiz ? ownBiz.name : null };
     });
     const missing = !!(activePixel && !pixels.some(function(p) { return p.pixel_id === String(activePixel.pixel_id); }));
     res.json({ ad_account_id: accountId, pixels, active_pixel: activePixel, active_pixel_missing: missing });
