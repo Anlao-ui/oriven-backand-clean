@@ -352,7 +352,7 @@ const _GATE_OPEN = [/^\/onboarding\//, /^\/events$/, /^\/t$/, /^\/signup$/, /^\/
   // with or without a plan; the chat itself stays behind the gate
   /^\/agent$/,
   // public plan data shown on the plan selection
-  /^\/pricing$/, /^\/exchange-rates$/, /^\/version$/,
+  /^\/pricing$/, /^\/exchange-rates$/, /^\/version$/, /^\/public\//,
   // account and privacy, needed before paying: email verification, email
   // preferences and unsubscribe; admin routes check admins themselves
   /^\/email\//, /^\/verify-email$/, /^\/resend-verification$/, /^\/admin\//];
@@ -15885,6 +15885,13 @@ app.put('/api/onboarding/goal', async (req, res) => {
 const onboardingFlow = require('./services/onboardingFlow');
 // Audience Builder, Creative Testing and Campaign Comparison (services/growthRoutes.js).
 require('./services/growthRoutes').register(app, { getUserFromToken, supabaseAdmin, creditManager, requireSubIfAuthed, aiText: _aimlText, onboardingFlow });
+// Free Ad Check: the public lead magnet on joincamo.com/free-ad-check/ (no
+// account, no credits; services/adCheck.js has the limits and safety rules).
+require('./services/adCheck').register(app, {
+  aiText: _aimlText,
+  fetchUrl: (url, opts) => _urlContextFetcher.fetchUrlContext(url, opts),
+  runAs: (fn) => aiUsage.withContext({ operation: 'public-ad-check', userId: 'public-ad-check' }, fn),
+});
 // Ad Simulator: saved simulations (services/simulationRoutes.js). Calculations run in the browser, never charged.
 require('./services/simulationRoutes').register(app, { getUserFromToken, supabaseAdmin });
 onboardingFlow.init({

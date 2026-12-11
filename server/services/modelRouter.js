@@ -117,6 +117,14 @@ const TASKS = {
     label:    'Onboarding Marketing Plan',
   },
 
+  // ── Free Ad Check (services/adCheck.js; public, fast model, no credits) ──
+  'public-ad-check': {
+    provider: 'aiml',
+    type:     'text',
+    model:    MODELS.aiml.text,
+    label:    'Free Ad Check',
+  },
+
   // ── Web / Code ────────────────────────────────────────────────
   'web': {
     provider: 'aiml',
@@ -427,6 +435,8 @@ const FAST_TASKS = [
   'home-briefing', 'forecast', 'business-insights', 'business-reflection', 'autopilot-recommendation', 'autopilot-brief',
   // Onboarding runs before payment and costs the user no credits: always cheap.
   'onboarding-website', 'onboarding-plan',
+  // The public Free Ad Check: no account, no credits, always cheap.
+  'public-ad-check',
 ];
 MODELS.aiml.fast = process.env.AI_FAST_MODEL || 'claude-haiku-4-5';
 function _fastEnabled() { return process.env.AI_FAST_MODEL_DISABLED !== 'true'; }
