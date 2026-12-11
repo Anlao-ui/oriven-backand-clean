@@ -198,6 +198,11 @@ function _clientIp(req) {
   return (fwd || req.ip || 'unknown').slice(0, 64);
 }
 
+// Anonymous usage counts for the owner dashboard (no url, domain or IP):
+// 'ad_check_completed' {kind: fresh|cached} and 'ad_check_failed' {reason}.
+let _onEvent = () => {};
+function _event(name, props) { try { _onEvent(name, props); } catch (_) {} }
+
 function _log(fields) {
   console.log('[AdCheck] ' + JSON.stringify(Object.assign({ ts: new Date(_now()).toISOString() }, fields)));
 }
@@ -256,6 +261,7 @@ async function handle(req, res) {
   const hit = _cache.get(key);
   if (hit && _now() - hit.at < CACHE_TTL_MS) {
     _log({ event: 'cached', domain: hit.result.domain });
+    _event('ad_check_completed', { kind: 'cached' });
     return res.json(Object.assign({ cached: true }, hit.result));
   }
   try {
@@ -269,23 +275,28 @@ async function handle(req, res) {
     _cache.set(key, { at: _now(), result });
     if (_cache.size > CACHE_MAX) _cache.delete(_cache.keys().next().value);
     _log({ event: 'done', domain: result.domain, score: result.score, ms: _now() - started });
+    _event('ad_check_completed', { kind: 'fresh' });
     return res.json(result);
   } catch (err) {
     if (err instanceof AdCheckError) {
       _log({ event: 'refused', code: err.code });
+      _event('ad_check_failed', { reason: err.code });
       return res.status(err.status).json({ error: err.message, code: err.code });
     }
     console.error('[AdCheck] unexpected error:', err && err.message);
+    _event('ad_check_failed', { reason: 'ERROR' });
     return res.status(500).json({ error: 'Something went wrong. Please try again.', code: 'ERROR' });
   }
 }
 
 // deps: aiText(task, system, user, opts) → string; fetchUrl(url, opts) →
-// urlContextFetcher result; runAs(fn) → runs fn in an AI-usage context.
+// urlContextFetcher result; runAs(fn) → runs fn in an AI-usage context;
+// onEvent(name, props) → records an anonymous usage count (optional).
 function register(app, deps) {
   _aiText = deps.aiText;
   _fetchUrl = deps.fetchUrl;
   if (deps.runAs) _runAs = deps.runAs;
+  if (deps.onEvent) _onEvent = deps.onEvent;
   app.post('/api/public/ad-check', handle);
 }
 
@@ -293,5 +304,5 @@ module.exports = {
   register, handle, analyze, sanitize, normalizeUrl, cacheKey, fetchFailure, buildPrompt, limits, AdCheckError,
   CHECK_IDS, PLATFORMS,
   _resetForTests() { _day = ''; _state = null; _cache.clear(); _inflight.clear(); },
-  _setForTests(o) { if (o.aiText) _aiText = o.aiText; if (o.fetchUrl) _fetchUrl = o.fetchUrl; if (o.now) _now = o.now; if (o.runAs) _runAs = o.runAs; },
+  _setForTests(o) { if (o.aiText) _aiText = o.aiText; if (o.fetchUrl) _fetchUrl = o.fetchUrl; if (o.now) _now = o.now; if (o.runAs) _runAs = o.runAs; if (o.onEvent) _onEvent = o.onEvent; },
 };

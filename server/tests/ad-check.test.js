@@ -203,6 +203,27 @@ const req = (url, ip) => ({ body: { url }, headers: { 'x-forwarded-for': ip || '
     assert.strictEqual(calls, 1);
   });
 
+  await t('records anonymous counts: fresh, cached and refused (no url or domain)', async () => {
+    adCheck._resetForTests();
+    const seen = [];
+    adCheck._setForTests({ onEvent: (name, props) => seen.push([name, props]), fetchUrl: OK_FETCH, aiText: async () => AI_JSON });
+    await adCheck.handle(req('count.com', '11.1.1.1'), fakeRes());
+    await adCheck.handle(req('count.com', '11.1.1.2'), fakeRes());
+    adCheck._setForTests({ fetchUrl: async () => ({ ok: false, code: 'timeout' }) });
+    await adCheck.handle(req('nope.com', '11.1.1.3'), fakeRes());
+    assert.deepStrictEqual(seen, [['ad_check_completed', { kind: 'fresh' }], ['ad_check_completed', { kind: 'cached' }], ['ad_check_failed', { reason: 'SITE_TIMEOUT' }]]);
+    adCheck._setForTests({ onEvent: () => { throw new Error('db down'); }, fetchUrl: OK_FETCH });
+    const r = fakeRes(); await adCheck.handle(req('still.com', '11.1.1.4'), r);
+    assert.strictEqual(r.code, 200, 'a failing counter never breaks the check');
+  });
+
+  await t('the result buttons may be counted before sign-in', () => {
+    const onboarding = require('../services/onboarding');
+    const ok = onboarding.acceptClientEvent({ event: 'ad_check_cta_click', props: { target: 'signup' } }, null);
+    assert.strictEqual(ok.name, 'ad_check_cta_click');
+    assert.strictEqual(onboarding.acceptClientEvent({ event: 'ad_check_completed' }, null).error, 'unknown_event', 'checks are counted by the server only');
+  });
+
   await t('model router sends the task to the fast model', () => {
     const router = require('../services/modelRouter');
     const r = router.routeTask('public-ad-check');

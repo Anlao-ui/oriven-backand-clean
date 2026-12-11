@@ -2997,7 +2997,11 @@ app.post('/api/signup', express.text({ type: ['text/plain', 'text/*'], limit: '1
   const profile = await accounts.createProfile({ userId: user.id, firstName, lastName, email, tokenHash: token ? accounts.hashToken(token) : null });
   // First-touch attribution (sanitized, insert-only) + the signup conversion.
   const acqChannel = profile.ok ? await analytics.recordSignupAttribution(user.id, req.body && req.body.attribution) : null;
-  onboarding.recordEvent({ name: 'signup_completed', userId: user.id, props: acqChannel ? { channel: acqChannel } : undefined }); // activation funnel; fire-and-forget
+  // via: the free Ad Check's signup button (a plain URL flag, sent only when the
+  // visitor allows statistics) — links checks to signups and payments.
+  const signupVia = req.body && req.body.via === 'ad-check' ? 'ad-check' : null;
+  const signupProps = Object.assign({}, acqChannel ? { channel: acqChannel } : null, signupVia ? { from: signupVia } : null);
+  onboarding.recordEvent({ name: 'signup_completed', userId: user.id, props: Object.keys(signupProps).length ? signupProps : undefined }); // activation funnel; fire-and-forget
   if (!profile.ok) {
     // The account exists and can sign in; the app creates a minimal profile
     // on first load. Logged for follow-up, never silently ignored.
@@ -15891,6 +15895,7 @@ require('./services/adCheck').register(app, {
   aiText: _aimlText,
   fetchUrl: (url, opts) => _urlContextFetcher.fetchUrlContext(url, opts),
   runAs: (fn) => aiUsage.withContext({ operation: 'public-ad-check', userId: 'public-ad-check' }, fn),
+  onEvent: (name, props) => onboarding.recordEvent({ name, props }), // anonymous counts for the owner dashboard
 });
 // Ad Simulator: saved simulations (services/simulationRoutes.js). Calculations run in the browser, never charged.
 require('./services/simulationRoutes').register(app, { getUserFromToken, supabaseAdmin });

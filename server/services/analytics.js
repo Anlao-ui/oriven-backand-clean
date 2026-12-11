@@ -340,6 +340,39 @@ async function dashboard({ from, to }) {
     site: Object.fromEntries(SITE.map((n) => [n, sEvents.filter((e) => e.event_name === n).length])),
   };
 
+  // G. Free Ad Check (joincamo.com/free-ad-check/, since 2026-12-11), all
+  // without cookies: page visitors (daily-rotating hash, so one person counts
+  // once per day), checks finished/refused (counted by the server for every
+  // check), clicks on the result's buttons and signups that came through its
+  // signup button (both only from visitors who allow statistics), and how
+  // many of those accounts have paid since.
+  out.adCheck = await (async () => {
+    try {
+      const AC = '/free-ad-check/';
+      const views = await _pageAll(() => _db.from('site_pageviews').select('visitor_hash').eq('kind', 'pageview').in('path', [AC, AC.slice(0, -1)]).gte('created_at', fromIso).lte('created_at', toIso), 200000);
+      const ev = await _pageAll(() => _db.from('events').select('event_name, props').gte('created_at', fromIso).lte('created_at', toIso).in('event_name', ['ad_check_completed', 'ad_check_failed', 'ad_check_cta_click']), 200000);
+      const signups = await _pageAll(() => _db.from('events').select('user_id').eq('event_name', 'signup_completed').eq('props->>from', 'ad-check').gte('created_at', fromIso).lte('created_at', toIso));
+      const ids = Array.from(new Set(signups.map((e) => e.user_id).filter(Boolean)));
+      const paidIds = new Set();
+      for (let i = 0; i < ids.length; i += 200) {
+        const r = await _db.from('events').select('user_id').eq('event_name', 'payment_completed').in('user_id', ids.slice(i, i + 200));
+        if (r.error) throw r.error;
+        (r.data || []).forEach((e) => paidIds.add(e.user_id));
+      }
+      const n = (name, f) => ev.filter((e) => e.event_name === name && (!f || f(e.props || {}))).length;
+      const failed = {};
+      ev.filter((e) => e.event_name === 'ad_check_failed').forEach((e) => { const k = String((e.props && e.props.reason) || 'unknown').toUpperCase(); failed[k] = (failed[k] || 0) + 1; });
+      return {
+        since: '2026-12-11',
+        visitors: new Set(views.map((v) => v.visitor_hash)).size,
+        checks: n('ad_check_completed'), fresh: n('ad_check_completed', (p) => p.kind === 'fresh'), cached: n('ad_check_completed', (p) => p.kind === 'cached'),
+        failed: n('ad_check_failed'), failedBy: failed,
+        signupClicks: n('ad_check_cta_click', (p) => p.target === 'signup'), demoClicks: n('ad_check_cta_click', (p) => p.target === 'demo'),
+        signups: ids.length, paid: paidIds.size,
+      };
+    } catch (e) { if (isMissing(e)) return { status: 'not_tracked' }; throw e; }
+  })();
+
   // Tracking coverage — when each data source started, so missing history
   // reads as "not tracked yet", never as zero.
   const firstOf = async (table, col) => { const r = await _db.from(table).select(col).order(col, { ascending: true }).limit(1); return r.error ? null : (r.data && r.data[0] && r.data[0][col]) || null; };

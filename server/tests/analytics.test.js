@@ -84,6 +84,14 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   r = await H.call('POST', '/api/signup', null, { firstName: 'Di', email: 'di@example.com', password: 'secret123', attribution: { optOut: true, source: 'google' } }, ip(23));
   await wait(60);
   check('statistics switched off → channel "unknown", nothing else stored', prof(H.AUTH.users.find((u) => u.email === 'di@example.com').id).acq_channel === 'unknown' && !prof(H.AUTH.users.find((u) => u.email === 'di@example.com').id).acq_source);
+  r = await H.call('POST', '/api/signup', null, { firstName: 'Ed', email: 'ed@example.com', password: 'secret123', via: 'ad-check' }, ip(24));
+  await wait(60);
+  const edId = H.AUTH.users.find((u) => u.email === 'ed@example.com').id;
+  check('signup through the Ad Check button → signup_completed carries from=ad-check', H.rows('events').some((e) => e.event_name === 'signup_completed' && e.user_id === edId && e.props && e.props.from === 'ad-check'));
+  r = await H.call('POST', '/api/signup', null, { firstName: 'Flo', email: 'flo@example.com', password: 'secret123', via: '<script>' }, ip(25));
+  await wait(60);
+  const floId = H.AUTH.users.find((u) => u.email === 'flo@example.com').id;
+  check('any other "via" value is ignored', H.rows('events').some((e) => e.event_name === 'signup_completed' && e.user_id === floId && !(e.props && e.props.from)));
 
   log('\nD. Conversion events (server-side, deduplicated)');
   const tok = (String(H.mail.find((m) => /ann@example\.com/.test(m.to)).text).match(/verify_token=([a-f0-9]{64})/) || [])[1];
@@ -143,14 +151,21 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       { event_name: 'first_create_success', user_id: 'p1', created_at: d(1) }, { event_name: 'first_create_success', user_id: 'p3', created_at: d(4) },
       { event_name: 'checkout_started', user_id: 'p1', created_at: d(1) }, { event_name: 'checkout_started', user_id: 'p1', created_at: d(1) }, { event_name: 'checkout_started', user_id: 'p2', created_at: d(1) },
       { event_name: 'subscription_activated', user_id: 'p1', created_at: d(1) },
+      { event_name: 'ad_check_completed', created_at: d(2), props: { kind: 'fresh' } }, { event_name: 'ad_check_completed', created_at: d(2), props: { kind: 'fresh' } }, { event_name: 'ad_check_completed', created_at: d(1), props: { kind: 'cached' } },
+      { event_name: 'ad_check_completed', created_at: d(40), props: { kind: 'fresh' } },
+      { event_name: 'ad_check_failed', created_at: d(2), props: { reason: 'site_timeout' } },
+      { event_name: 'ad_check_cta_click', created_at: d(2), props: { target: 'signup' } }, { event_name: 'ad_check_cta_click', created_at: d(2), props: { target: 'signup' } }, { event_name: 'ad_check_cta_click', created_at: d(2), props: { target: 'demo' } },
+      { event_name: 'signup_completed', user_id: 'p1', created_at: d(2), props: { channel: 'google_organic', from: 'ad-check' } }, { event_name: 'signup_completed', user_id: 'p2', created_at: d(3), props: { from: 'ad-check' } },
+      { event_name: 'signup_completed', user_id: 'p3', created_at: d(5), props: { channel: 'linkedin' } },
+      { event_name: 'payment_completed', user_id: 'p1', created_at: d(1) }, { event_name: 'payment_completed', user_id: 'p3', created_at: d(1) },
     ],
-    free_first_ad_claims: [], stripe_webhook_events: [], site_pageviews: [{ created_at: d(10) }],
+    free_first_ad_claims: [], stripe_webhook_events: [], site_pageviews: [{ created_at: d(10) }, { kind: 'pageview', path: '/free-ad-check/', visitor_hash: 'a', created_at: d(2) }, { kind: 'pageview', path: '/free-ad-check/', visitor_hash: 'a', created_at: d(2) }, { kind: 'pageview', path: '/free-ad-check', visitor_hash: 'b', created_at: d(1) }, { kind: 'pageview', path: '/pricing', visitor_hash: 'c', created_at: d(1) }],
   };
   const fake = {
     from(t) {
       const f = []; let lim = null, cols = null; const q = {
         select(c) { cols = c; return q; }, gte(c, v) { f.push((r) => r[c] >= v); return q; }, lte(c, v) { f.push((r) => r[c] <= v); return q; },
-        in(c, a) { f.push((r) => a.includes(r[c])); return q; }, not(c, op, v) { f.push((r) => r[c] != null); return q; }, is() { return q; },
+        in(c, a) { f.push((r) => a.includes(r[c])); return q; }, eq(c, v) { const m = /^(\w+)->>(\w+)$/.exec(c); f.push((r) => (m ? (r[m[1]] || {})[m[2]] : r[c]) === v); return q; }, not(c, op, v) { f.push((r) => r[c] != null); return q; }, is() { return q; },
         order() { return q; }, limit(n) { lim = n; return q; }, range(a, b) { return Promise.resolve({ data: (T[t] || []).filter((r) => f.every((fn) => fn(r))).slice(a, b + 1), error: null }); },
         then(ok, bad) { let rows = (T[t] || []).filter((r) => f.every((fn) => fn(r))); if (lim != null) rows = rows.slice(0, lim); return Promise.resolve({ data: rows, error: null }).then(ok, bad); },
       }; return q;
@@ -171,6 +186,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   check('active paid = current snapshot incl. manually granted (2: starter + professional, 1 Stripe-billed)', D.subscriptions.activePaid === 2 && D.subscriptions.stripeBilled === 1 && D.subscriptions.manuallyGranted === 1, D.subscriptions);
   check('funnel is one cohort: 4 signups → 2 verified (of 3) → 2 first ads → 1 paid', JSON.stringify(D.funnel.steps.map((x) => x.value)) === JSON.stringify([4, 2, 2, 1]) && D.funnel.steps[1].base === 3, D.funnel.steps);
   check('visitors are a separate population (ratio labelled, not a funnel step)', D.funnel.visitors === 120 && D.funnel.visitorsToSignups === 3.3 && !D.funnel.steps.some((x) => x.key === 'visitors'));
+  check('Free Ad Check funnel: 2 visitors → 3 checks (2 fresh, 1 cached; 40-day-old one excluded), 1 refused → 2 signup clicks → 2 signups → 1 paid',
+    JSON.stringify([D.adCheck.visitors, D.adCheck.checks, D.adCheck.fresh, D.adCheck.cached, D.adCheck.failed, D.adCheck.signupClicks, D.adCheck.demoClicks, D.adCheck.signups, D.adCheck.paid]) === JSON.stringify([2, 3, 2, 1, 1, 2, 1, 2, 1]) && D.adCheck.failedBy.SITE_TIMEOUT === 1, D.adCheck);
+  check('Ad Check block holds counts only (no ids, urls or domains)', !/p1|p2|http|\.com/.test(JSON.stringify(D.adCheck)));
   check('tracking coverage dates reported (missing history ≠ zero)', 'pageviewsSince' in D.tracking && 'eventsSince' in D.tracking);
   check('system status: booleans/timestamps only', D.system.freeFirstAd && typeof D.system.freeFirstAd.enabled === 'boolean' && !JSON.stringify(D.system).match(/sk_|whsec_|service_role|test-salt/));
 

@@ -45,9 +45,11 @@ const CLIENT_EVENTS = new Set([
   // server only.
   'hero_get_started_click', 'demo_click', 'pricing_click', 'feature_interaction', 'agent_section_interaction',
   'signup_started', 'dashboard_opened',
+  // Free Ad Check result page: the 'Try 2 weeks' / demo buttons (props.target).
+  'ad_check_cta_click',
 ]);
 // Events that may be sent before sign-in.
-const ANONYMOUS_EVENTS = new Set(['visited_site', 'hero_get_started_click', 'demo_click', 'pricing_click', 'feature_interaction', 'agent_section_interaction', 'signup_started']);
+const ANONYMOUS_EVENTS = new Set(['visited_site', 'hero_get_started_click', 'demo_click', 'pricing_click', 'feature_interaction', 'agent_section_interaction', 'signup_started', 'ad_check_cta_click']);
 const PROP_KEYS = new Set(['goal', 'action', 'plan', 'source', 'reason', 'kind', 'required', 'balance', 'target', 'channel', 'from']);
 
 let _db = null;
