@@ -155,10 +155,10 @@ module.exports = function registerPublishRoutes(app, d) {
       // client to save. Nothing is stored here.
       let work = pkg, applied, rejected;
       const changes = req.body && req.body.changes;
-      if (changes && typeof changes === 'object') ({ pkg: work, applied, rejected } = S.applyChanges(pkg, platform, changes));
+      if (changes && typeof changes === 'object') ({ pkg: work, applied, rejected } = S.applyChanges(pkg, platform, changes, ctx));
       const spec = S.buildSpec(withStructure(work, req.body), platform, ctx);
       const issues = S.validate(spec, ctx);
-      const out = { ok: true, spec, issues, canPublish: !S.hasErrors(issues), summary: S.summary(spec), options: publicOptions(ctx.options), sections: S.checklist(spec, issues), format: S.formatLabel(spec), checkedAt: new Date(ctx.optionsAt || Date.now()).toISOString() };
+      const out = { ok: true, spec, issues, canPublish: !S.hasErrors(issues), summary: S.summary(spec), options: publicOptions(ctx.options), sections: S.checklist(spec, issues), format: S.formatLabel(spec), budgetLimits: S.budgetLimits(spec.budget.currency), checkedAt: new Date(ctx.optionsAt || Date.now()).toISOString() };
       if (changes) Object.assign(out, { pkg: work, applied, rejected });
       // The recorded publish operation for this campaign, so Launch can show
       // published / unconfirmed honestly (null when the ledger isn't set up).

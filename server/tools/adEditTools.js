@@ -159,26 +159,43 @@ toolRouter.register({
 });
 
 // ── generate_new_creative — proxies to the existing image route ────────
+// Sends the ad's brand (pkg.adBrand, or the brand the user names now) so the
+// image route leaves out other brands and checks the result (adBrand.js).
+// Costs one image (FEATURE_COSTS.image_generation), charged by that route.
+const _imageCost = () => { try { return require('../services/creditManager').FEATURE_COSTS.image_generation; } catch (_) { return null; } };
 toolRouter.register({
   name: 'generate_new_creative',
-  description: "Use this whenever the user asks for a new/different creative, image, or visual while a campaign is open in the ad editing workspace (e.g. 'give me a different creative', 'create a new creative', 'change the image') — it replaces ONLY the image on the campaign that is ALREADY open, in place. Optionally pass an instruction (e.g. 'more minimal', 'brighter, more energetic') to steer the new visual. Do NOT use create_campaign_package for this — that starts a brand new, separate campaign from scratch and must never be called just because the user's wording contains the word \"create\" while they are editing an existing open campaign.",
-  params: '{ visualConceptIndex?: number, instruction?: string }',
-  requiresConfirmation: false,
+  description: "Use this whenever the user asks for a new/different creative, image, or visual while a campaign is open in the ad editing workspace (e.g. 'give me a different creative', 'create a new creative', 'change the image', 'remove the logo from the image') — it replaces ONLY the image on the campaign that is ALREADY open, in place. Images can't be edited pixel by pixel: this makes a new image. Optionally pass an instruction (e.g. 'more minimal', 'brighter, more energetic') to steer the new visual, and brandName when the user says which brand the ad is for. Do NOT use create_campaign_package for this — that starts a brand new, separate campaign from scratch and must never be called just because the user's wording contains the word \"create\" while they are editing an existing open campaign.",
+  params: '{ visualConceptIndex?: number, instruction?: string, brandName?: string }',
+  // A new image costs credits: the user sees the price and confirms first.
+  requiresConfirmation: true,
   resolve: (params, ctx) => {
     const pkg = _currentPkg(ctx);
     if (!pkg) return NO_CAMPAIGN;
     const idx = Number.isInteger(params.visualConceptIndex) ? params.visualConceptIndex : (pkg.activeConceptIndex || 0);
     const vc = pkg.visualConcepts && pkg.visualConcepts[idx];
     if (!vc || !vc.imagePrompts || !vc.imagePrompts[0]) return { needsClarification: "I don't have a visual concept to generate a new creative from for this campaign." };
-    const prompt = vc.imagePrompts[0] + (params.instruction ? ` — ${params.instruction}` : '');
-    return { idx, prompt };
+    const instruction = typeof params.instruction === 'string' ? params.instruction.slice(0, 300) : '';
+    const prompt = vc.imagePrompts[0] + (instruction ? ` — ${instruction}` : '');
+    const said = typeof params.brandName === 'string' ? params.brandName.trim().slice(0, 80) : '';
+    const brandName = said || (pkg.adBrand && pkg.adBrand.name) || (pkg.inputs && pkg.inputs.brief && pkg.inputs.brief.brandName) || '';
+    return { idx, prompt, brandName, platform: pkg.platform || (ctx.currentCampaign && ctx.currentCampaign.platform) || 'meta' };
   },
   execute: async (resolved, ctx) => {
-    const res = await _authedFetch(ctx, 'POST', '/api/generate-image', { prompt: resolved.prompt, size: '1:1', imageType: 'display' });
-    return { idx: resolved.idx, imageUrl: res.imageUrl };
+    const res = await _authedFetch(ctx, 'POST', '/api/generate-image', { prompt: resolved.prompt, size: '1:1', imageType: 'display', adContext: { platform: resolved.platform, format: 'image', brandName: resolved.brandName } });
+    return { idx: resolved.idx, imageUrl: res.imageUrl, brandCheck: res.brandCheck || null, adBrand: res.adBrand || null, credits: _imageCost() };
   },
-  formatSummary: () => `Generate a new creative image`,
-  formatResult: () => `Done. New creative ready.`
+  formatSummary: (r) => {
+    const cost = _imageCost();
+    return `Make a new image for ad ${(r && Number.isInteger(r.idx) ? r.idx : 0) + 1}${r && r.brandName ? ' (brand: ' + r.brandName + ')' : ''}${cost ? ' — costs ' + cost + ' credits' : ''}`;
+  },
+  formatResult: (r) => {
+    const cost = r && r.credits ? ` (${r.credits} credits)` : '';
+    const c = r && r.brandCheck;
+    if (c && c.status === 'wrong_brand') return `Done${cost}, but the new image still shows ${c.wrongBrand.join(', ')}. Launch will block it — generate again or upload your own image.`;
+    if (c && c.status === 'text') return `Done${cost}. The new image contains some text (${c.otherText.slice(0, 3).join(', ')}) — check it fits your ad.`;
+    return `Done${cost}. New creative ready.`;
+  }
 });
 
 // ── convert_platform — a genuine regeneration, not a relabel ───────────
@@ -250,7 +267,13 @@ toolRouter.register({
     if (!campaignSpec.PLATFORMS.includes(platform)) return { unsupported: "I can't tell which ad platform this campaign is for." };
     const changes = params && typeof params.changes === 'object' && params.changes ? params.changes : params;
     if (!changes || !Object.keys(changes).length) return { needsClarification: 'Which setting would you like to change?' };
-    const r = campaignSpec.applyChanges(pkg, platform, changes);
+    // An unusually high daily budget is confirmed only by the user's own
+    // click in Launch, never by the assistant on their behalf.
+    const safeChanges = Object.assign({}, changes); delete safeChanges.budgetConfirmed;
+    // The account's currency sets the budget limits (a JPY account is not held to EUR amounts).
+    let sctx = null;
+    try { sctx = await campaignSpec.loadContext(ctx.user, platform); } catch (_) { sctx = null; }
+    const r = campaignSpec.applyChanges(pkg, platform, safeChanges, sctx || undefined);
     if (!r.applied.length) return { needsClarification: r.rejected.map((x) => x.reason).join(' ') || "I couldn't apply that change." };
     return { platform, pkg: r.pkg, applied: r.applied, rejected: r.rejected };
   },

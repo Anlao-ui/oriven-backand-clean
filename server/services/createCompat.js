@@ -428,15 +428,32 @@
   function currencyDecimals(c) { return c === 'JPY' ? 0 : 2; }
   // profile.currency → business country → browser locale region. Only the
   // profile value counts as confirmed; the rest are suggestions.
-  function suggestCurrency(profile, locale) {
+  // Order: the profile's currency, the profile's country, the country
+  // domain of a website (the ad's page, then the business site: .nl → EUR),
+  // the browser's region, then EUR (CAMO's own currency). "en-US" is the
+  // default browser language in many countries, so on its own it is not
+  // read as "this business sells in dollars" (tester report Dec 2026: a
+  // Dutch product defaulted to USD).
+  var TLD_COUNTRY = { nl: 'NL', be: 'BE', de: 'DE', at: 'AT', fr: 'FR', lu: 'LU', es: 'ES', it: 'IT', pt: 'PT', fi: 'FI', ie: 'IE', ch: 'CH', dk: 'DK', se: 'SE', no: 'NO', pl: 'PL', cz: 'CZ', uk: 'GB', ca: 'CA', au: 'AU', nz: 'NZ', br: 'BR', mx: 'MX', jp: 'JP', in: 'IN', za: 'ZA' };
+  function _tldCountry(url) {
+    var m = /^(?:[a-z][a-z0-9+.-]*:\/\/)?([^\/?#:]+)/i.exec(_norm(url));
+    if (!m) return null;
+    var parts = m[1].toLowerCase().split('.');
+    return parts.length > 1 ? (TLD_COUNTRY[parts[parts.length - 1]] || null) : null;
+  }
+  function suggestCurrency(profile, locale, hints) {
     profile = profile || {};
+    hints = hints || {};
     var c = currencyCode(profile.currency);
     if (c) return { code: c, source: 'profile' };
     var iso = countryIso(profile.country);
     if (iso && COUNTRY_CURRENCY[iso]) return { code: COUNTRY_CURRENCY[iso], source: 'country' };
-    var m = /[-_]([A-Za-z]{2})$/.exec(_norm(locale));
-    if (m && COUNTRY_CURRENCY[m[1].toUpperCase()]) return { code: COUNTRY_CURRENCY[m[1].toUpperCase()], source: 'locale' };
-    return { code: 'USD', source: 'default' };
+    var tld = _tldCountry(hints.website) || _tldCountry(profile.website);
+    if (tld && COUNTRY_CURRENCY[tld]) return { code: COUNTRY_CURRENCY[tld], source: 'website' };
+    var loc = _norm(locale);
+    var m = /[-_]([A-Za-z]{2})$/.exec(loc);
+    if (m && !/^en[-_]us$/i.test(loc) && COUNTRY_CURRENCY[m[1].toUpperCase()]) return { code: COUNTRY_CURRENCY[m[1].toUpperCase()], source: 'locale' };
+    return { code: 'EUR', source: 'default' };
   }
   // A price the user typed: '', '29.99', '29,99', 149.95, '0'. Empty means
   // "no price" (null), never zero. Negative values, letters, more decimals

@@ -32,7 +32,27 @@ const progressFacts = require('./progressFacts');
 const TABLE = 'onboarding_sessions';
 const MAX_PLAN_ATTEMPTS = 3;
 const MAX_WEBSITE_READS = 5;
-const STALE_GENERATION_MS = 10 * 60 * 1000;
+const STALE_GENERATION_MS = 15 * 60 * 1000;
+// After MAX_PLAN_ATTEMPTS failed attempts the account may try again once this
+// long has passed since the last one (failures are CAMO's side, never the
+// customer's; the wait only bounds AI spend). Before Dec 2026 the plan was
+// locked for good behind an email to support.
+const PLAN_RETRY_COOLDOWN_MS = 30 * 60 * 1000;
+function _retryAt(row) {
+  if (!row || (row.plan_attempts || 0) < MAX_PLAN_ATTEMPTS) return null;
+  const t = Date.parse(row.plan_started_at || row.updated_at || '');
+  // A failed last attempt, or one that stopped without an answer (stuck in
+  // "generating" past STALE_GENERATION_MS), can be retried after the wait.
+  const stuck = row.plan_status === 'generating' && isFinite(t) && Date.now() - t > STALE_GENERATION_MS;
+  if (row.plan_status !== 'failed' && !stuck) return null;
+  return isFinite(t) ? new Date(t + PLAN_RETRY_COOLDOWN_MS).toISOString() : null;
+}
+function _attemptsLeft(row) {
+  const left = Math.max(0, MAX_PLAN_ATTEMPTS - ((row && row.plan_attempts) || 0));
+  if (left) return left;
+  const at = _retryAt(row);
+  return at && Date.parse(at) <= Date.now() ? 1 : 0;
+}
 const PAGE_TEXT_CHARS = 6000;
 
 // All accounts together: onboarding AI calls per UTC day (per process, like
@@ -197,7 +217,7 @@ function publicView(row) {
     assistant: row.assistant || null,
     website: wa ? { status: wa.status, url: wa.url || null, domain: wa.domain || null, title: wa.title || null, message: wa.message || null, suggestions: wa.suggestions || null } : null,
     websiteReadsLeft: Math.max(0, MAX_WEBSITE_READS - (row.website_attempts || 0)),
-    plan: { status: row.plan_status, attemptsLeft: Math.max(0, MAX_PLAN_ATTEMPTS - (row.plan_attempts || 0)), error: row.plan_status === 'failed' ? (row.plan_error || 'generation_failed') : null },
+    plan: { status: row.plan_status, attemptsLeft: _attemptsLeft(row), retryAt: _retryAt(row), error: row.plan_status === 'failed' ? (row.plan_error || 'generation_failed') : null },
     unlocked: !!row.unlocked_at,
     missing: missingAnswers(row.answers),
     preview: _previewView(row),
@@ -597,9 +617,9 @@ const PLAN_SECTIONS = [
 const HORIZONS = {
   flex:       { period: 'flex',       label: '14 days',   days: 14,  perPhase: 9,  target: '5–8',   chunk: 2, maxTokens: 7000, phases: ['Days 1–7', 'Days 8–14'] },
   monthly:    { period: 'monthly',    label: '1 month',   days: 30,  perPhase: 6,  target: '3–5',   chunk: 4, maxTokens: 7000, phases: ['Week 1', 'Week 2', 'Week 3', 'Week 4'] },
-  quarterly:  { period: 'quarterly',  label: '3 months',  days: 91,  perPhase: 9,  target: '5–8',   chunk: 6, maxTokens: 8000, phases: ['Weeks 1–2', 'Weeks 3–4', 'Weeks 5–6', 'Weeks 7–8', 'Weeks 9–10', 'Weeks 11–13'] },
-  semiannual: { period: 'semiannual', label: '6 months',  days: 182, perPhase: 16, target: '10–15', chunk: 3, maxTokens: 8000, phases: ['Month 1', 'Month 2', 'Month 3', 'Month 4', 'Month 5', 'Month 6'] },
-  annual:     { period: 'annual',     label: '12 months', days: 365, perPhase: 16, target: '10–15', chunk: 3, maxTokens: 8000, phases: ['Month 1', 'Month 2', 'Month 3', 'Month 4', 'Month 5', 'Month 6', 'Month 7', 'Month 8', 'Month 9', 'Month 10', 'Month 11', 'Month 12'] },
+  quarterly:  { period: 'quarterly',  label: '3 months',  days: 91,  perPhase: 9,  target: '5–8',   chunk: 2, firstChunk: 2, maxTokens: 8000, phases: ['Weeks 1–2', 'Weeks 3–4', 'Weeks 5–6', 'Weeks 7–8', 'Weeks 9–10', 'Weeks 11–13'] },
+  semiannual: { period: 'semiannual', label: '6 months',  days: 182, perPhase: 16, target: '10–15', chunk: 2, firstChunk: 1, maxTokens: 8000, phases: ['Month 1', 'Month 2', 'Month 3', 'Month 4', 'Month 5', 'Month 6'] },
+  annual:     { period: 'annual',     label: '12 months', days: 365, perPhase: 16, target: '10–15', chunk: 2, firstChunk: 1, maxTokens: 8000, phases: ['Month 1', 'Month 2', 'Month 3', 'Month 4', 'Month 5', 'Month 6', 'Month 7', 'Month 8', 'Month 9', 'Month 10', 'Month 11', 'Month 12'] },
 };
 // Where in CAMO a step of an OLDER plan is done (plans written before
 // tasks named a catalogue action; still shown, never generated again).
@@ -825,31 +845,58 @@ async function _composePlan(analysis, assistantId, horizon) {
   {
     // One model call; the answer counts only if the model finished (not cut
     // off at the token limit) and returned content.
-    const call = async (system, user) => {
+    // check(json): optional; false = this answer is unusable (retried).
+    const once = async (system, user, check) => {
       const data = await _aiText('onboarding-plan', system, user, { max_tokens: horizon.maxTokens, returnFull: true });
       const choice = data && typeof data === 'object' && data.choices && data.choices[0];
       const content = typeof data === 'string' ? data : (choice && choice.message && choice.message.content) || '';
       const finish = (choice && choice.finish_reason) || null;
       if (!content) { const e = new Error('empty provider response'); e.code = 'PLAN_INCOMPLETE'; throw e; }
       if (finish && !['stop', 'end_turn', 'stop_sequence'].includes(finish)) { const e = new Error('provider output cut off (' + finish + ')'); e.code = 'PLAN_TRUNCATED'; throw e; }
-      return { json: _parseJson(content), data, finish };
+      const json = _parseJson(content);
+      if (check && !check(json)) { const e = new Error('chunk incomplete'); e.code = 'PLAN_INCOMPLETE'; throw e; }
+      return { json, data, finish };
     };
-    // The strategy with the first chunk of phases, then the remaining
-    // chunks building on it (long periods: every month gets full tasks).
+    // One retry per call for an answer that was cut off, wasn't JSON or
+    // missed tasks — inside the same attempt, so one bad answer out of
+    // several no longer fails the whole plan (tester report Dec 2026: the
+    // 12-month plan failed three times out of three). Provider errors
+    // (down, timeout, spend guard) are not retried here.
+    const RETRYABLE = (err) => err && (err.code === 'PLAN_TRUNCATED' || err.code === 'PLAN_INCOMPLETE' || err instanceof SyntaxError || /JSON/.test(err.message || ''));
+    const call = async (system, user, check) => {
+      try { return await once(system, user, check); }
+      catch (err) { if (!RETRYABLE(err)) throw err; console.warn('[OnboardingFlow] plan call retried:', err.code || err.message); return once(system, user, check); }
+    };
+    // Every phase of a chunk came back with at least two in-app tasks.
+    const chunkOk = (names) => (json) => {
+      const road = (json && Array.isArray(json.roadmap)) ? json.roadmap.slice(0, names.length) : [];
+      return road.length === names.length && road.every((p) => sanitizeTasks(p && p.tasks, horizon.perPhase).length >= 2);
+    };
+    // The strategy with a small first chunk of phases (long periods: one
+    // month), then the remaining phases two at a time, building on what
+    // came before. Small chunks keep each answer well inside the token
+    // limit; two chunks run side by side to keep the total time down.
     // Validated as one plan, then stored and marked ready in one update.
-    const chunks = [];
-    for (let i = 0; i < horizon.phases.length; i += horizon.chunk) chunks.push(horizon.phases.slice(i, i + horizon.chunk));
+    const firstSize = horizon.firstChunk || horizon.chunk;
+    const chunks = [horizon.phases.slice(0, firstSize)];
+    for (let i = firstSize; i < horizon.phases.length; i += horizon.chunk) chunks.push(horizon.phases.slice(i, i + horizon.chunk));
     const first = planPrompt(analysis, assistantId, maxCh, horizon, chunks[0]);
-    const head = await call(first.system, first.user);
+    const head = await call(first.system, first.user, chunkOk(chunks[0]));
     const raw = Object.assign({}, head.json, { roadmap: (head.json.roadmap || []).slice(0, chunks[0].length) });
     const strategy = { summary: raw.summary, objectives: raw.objectives, channels: raw.channels, audience: raw.audience && raw.audience.segments, campaigns: raw.campaigns, priorities: raw.priorities };
     let outTokens = (head.data && head.data.usage && head.data.usage.completion_tokens) || 0;
-    for (let c = 1; c < chunks.length; c++) {
+    const PARALLEL = 2;
+    for (let c = 1; c < chunks.length; c += PARALLEL) {
       const earlier = raw.roadmap.map((p) => ({ phase: p.phase, tasks: sanitizeTasks(p && p.tasks, horizon.perPhase).map((t) => t.title) }));
-      const next = roadmapPrompt(analysis, assistantId, horizon, chunks[c], strategy, earlier);
-      const part = await call(next.system, next.user);
-      raw.roadmap = raw.roadmap.concat((part.json.roadmap || []).slice(0, chunks[c].length));
-      outTokens += (part.data && part.data.usage && part.data.usage.completion_tokens) || 0;
+      const wave = chunks.slice(c, c + PARALLEL);
+      const parts = await Promise.all(wave.map((names) => {
+        const next = roadmapPrompt(analysis, assistantId, horizon, names, strategy, earlier);
+        return call(next.system, next.user, chunkOk(names));
+      }));
+      parts.forEach((part, k) => {
+        raw.roadmap = raw.roadmap.concat((part.json.roadmap || []).slice(0, wave[k].length));
+        outTokens += (part.data && part.data.usage && part.data.usage.completion_tokens) || 0;
+      });
     }
     const plan = sanitizePlan(raw, maxCh, horizon);
     plan.assistant = assistantId;
@@ -902,8 +949,11 @@ async function startPlan(userId, opts) {
   if (!row.assistant) throw new FlowError(400, 'ASSISTANT_REQUIRED', 'Choose an assistant first.');
   const stale = row.plan_status === 'generating' && row.plan_started_at && Date.now() - Date.parse(row.plan_started_at) > STALE_GENERATION_MS;
   if (row.plan_status === 'generating' && !stale) return { status: 'generating' };
-  if ((row.plan_attempts || 0) >= MAX_PLAN_ATTEMPTS) {
-    throw new FlowError(429, 'PLAN_ATTEMPTS_USED', 'We couldn’t prepare your strategy. Please contact support@joincamo.com and we’ll sort it out.');
+  if (!_attemptsLeft(row)) {
+    const at = _retryAt(row);
+    const e = new FlowError(429, 'PLAN_ATTEMPTS_USED', 'Your plan couldn’t be prepared after several tries. You can try again ' + (at ? 'after ' + new Date(at).toISOString().slice(11, 16) + ' UTC' : 'in 30 minutes') + ', or email support@joincamo.com and we’ll prepare it for you.');
+    e.retryAt = at;
+    throw e;
   }
   if (!_aiBudgetLeft()) throw BUSY(); // refused before the claim: no attempt used
   const claimed = await _claim(row, horizon);
@@ -1082,7 +1132,7 @@ async function getPlan(userId, profile) {
     unlockedAt: now.unlocked_at,
     period,
     horizon: ready && now.plan.horizon ? now.plan.horizon : (h ? { period: h.period, label: h.label, days: h.days } : null),
-    attemptsLeft: Math.max(0, MAX_PLAN_ATTEMPTS - (now.plan_attempts || 0)),
+    attemptsLeft: _attemptsLeft(now), retryAt: _retryAt(now),
     catalog: planCatalog.clientCatalog(), // each task's page and button (services/planCatalog.js)
     error: now.plan_status === 'failed' ? (now.plan_error || 'generation_failed') : null,
     missing: missingAnswers(now.answers),
@@ -1208,7 +1258,7 @@ async function recoveryState(userId, ctx) {
   const row = await getRow(userId);
   if (row && row.plan_status === 'ready' && row.plan) return { available: false, reason: 'plan_exists' };
   if (row && row.plan_status === 'generating') return { available: false, reason: 'generating' };
-  if (row && row.plan_status === 'failed') return { available: false, reason: 'failed', attemptsLeft: Math.max(0, MAX_PLAN_ATTEMPTS - (row.plan_attempts || 0)) };
+  if (row && row.plan_status === 'failed') return { available: false, reason: 'failed', attemptsLeft: _attemptsLeft(row), retryAt: _retryAt(row) };
   const h = horizonFor(c.planId);
   const pre = legacyPrefill(row && row.answers, c.business);
   const missing = missingAnswers(pre.answers);

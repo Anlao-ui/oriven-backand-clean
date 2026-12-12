@@ -83,6 +83,9 @@ function _sanitizeCreateBrief(b) {
   const priceParsed = createCompat.parsePrice(b.price, currency);
   const out = {
     productName: s(b.productName, 120),
+    // The brand this ad is for ("Brand on this ad"); empty = the account's
+    // own brand. See services/adBrand.js.
+    brandName: s(b.brandName, 80),
     description: typeof b.description === 'string' ? b.description.trim().slice(0, 1500) : '',
     website,
     price: priceParsed.ok ? priceParsed.amount : null,
@@ -585,6 +588,41 @@ app.use(express.urlencoded({ limit: '20mb', extended: true }));
 // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 async function _creativeContext(userId, opts) {
   return userId ? _gatherBusinessContext(userId, opts).catch(() => null) : null;
+}
+
+// The brand an ad is for (services/adBrand.js): the name typed in Create,
+// compared with the account's own business/brand name on the server. Never
+// trusts a client-sent "this is my brand" flag.
+const adBrand = require('./services/adBrand');
+async function _resolveAdBrand(userId, requested) {
+  let account = {};
+  if (userId) {
+    try {
+      const [{ data: prof }, core] = await Promise.all([
+        supabaseAdmin.from('business_profile').select('company_name, website').eq('user_id', userId).maybeSingle(),
+        _getBrandCore(userId).catch(() => null),
+      ]);
+      account = { companyName: prof && prof.company_name, website: prof && prof.website, brandName: core && core.name };
+    } catch (err) { console.warn('[adBrand] profile lookup failed:', err.message); }
+  }
+  return adBrand.resolve(requested, account);
+}
+
+// Reads the text in a generated ad image and checks it against the ad's
+// brand. Never throws: a failed check returns status 'unchecked' (Launch
+// then asks the user to look at the image themselves).
+async function _checkImageBrand(imageUrl, brand) {
+  if (!imageUrl || !/^(https?:|data:image\/)/i.test(imageUrl)) return adBrand.assessImageText(null, brand);
+  try {
+    const raw = await Promise.race([
+      _aimlVision('vision', adBrand.VISION_SYSTEM, adBrand.VISION_USER, imageUrl, { max_tokens: 300 }),
+      new Promise((_, rej) => setTimeout(() => rej(new Error('vision timeout')), 25000)),
+    ]);
+    return adBrand.assessImageText(adBrand.parseVision(raw), brand);
+  } catch (err) {
+    console.warn('[adBrand] image check failed:', err.message);
+    return adBrand.assessImageText(null, brand);
+  }
 }
 
 const CREATIVE_KINDS = {
@@ -1642,7 +1680,15 @@ app.post('/api/generate-image', requireSubOrFree, paidActions.laneGuard('image')
   // regardless of _gatherBusinessContext's own (separately fixed) color
   // serialization. Gated by the same brandIdentityDisabled flag the client
   // sends when the user has switched Brand Identity off.
-  if (!brandIdentityDisabled && Array.isArray(brandColors) && brandColors.length) {
+  // Ad brand separation (services/adBrand.js): an ad image request names the
+  // brand it is for (adContext.brandName). For another brand, the account's
+  // colours and business identity are left out; the prompt is cleaned of
+  // excluded names and always ends with the strict text/branding rule.
+  const _isAdImage = !!(adCtx && typeof adCtx === 'object');
+  const _imgBrand = _isAdImage ? await _resolveAdBrand(req.user && req.user.id, typeof adCtx.brandName === 'string' ? adCtx.brandName : '') : null;
+  const _ownBrandImage = !_imgBrand || _imgBrand.isAccountBrand;
+  if (_imgBrand) finalPrompt = adBrand.scrubPrompt(finalPrompt, _imgBrand.excluded);
+  if (_ownBrandImage && !brandIdentityDisabled && Array.isArray(brandColors) && brandColors.length) {
     const colorLines = brandColors
       .filter(c => c && c.hex && /^#[0-9A-Fa-f]{6}$/.test(c.hex))
       .map(c => `${c.role || 'Color'}: ${c.hex}`);
@@ -1651,11 +1697,13 @@ app.post('/api/generate-image', requireSubOrFree, paidActions.laneGuard('image')
     }
   }
 
-  const _bizCtx = await _creativeContext(req.user && req.user.id, { skipBrandVoice: !!brandIdentityDisabled });
-  if (_bizCtx) finalPrompt = finalPrompt + '\n\nBRAND CONTEXT (reflect this business\'s real identity, not generic stock imagery): ' + _bizCtx.text;
+  const _bizCtx = _ownBrandImage ? await _creativeContext(req.user && req.user.id, { skipBrandVoice: !!brandIdentityDisabled }) : null;
+  // The text/branding rules go last and must survive the length clamp below.
+  const _rules = _imgBrand ? adBrand.imageRules(_imgBrand) : '';
+  if (_bizCtx) finalPrompt = finalPrompt + '\n\nBRAND CONTEXT (reflect this business\'s real identity and style, not generic stock imagery; do not write its name, tagline or website into the image unless it is the brand on the product): ' + _bizCtx.text;
 
   // Hard safety clamp before DALL-E â€” API limit is 4000 chars
-  const DALLE_MAX = 3900;
+  const DALLE_MAX = 3900 - _rules.length;
   console.log(`[Image] Prompt length before DALL-E: ${finalPrompt.length}`);
   if (finalPrompt.length > DALLE_MAX) {
     finalPrompt = finalPrompt.slice(0, DALLE_MAX);
@@ -1664,15 +1712,20 @@ app.post('/api/generate-image', requireSubOrFree, paidActions.laneGuard('image')
   console.log(`[Image] Final prompt length: ${finalPrompt.length}`);
 
   try {
+    finalPrompt += _rules;
     const providerImage = await _aimlImage('visuals', finalPrompt, { aspect_ratio: _sizeToRatio(resolvedSize) });
     console.log('[Image] AIML â†’ image ready');
     // Stored in CAMO's own storage, so publishing later never depends
     // on a provider URL that may expire (falls back to the provider URL).
     const imageUrl = await _persistGeneratedImage(req.user && req.user.id, providerImage);
-    _recordCreativeAsset(req.user && req.user.id, { kind: imageType || 'image', title: prompt.slice(0, 80), content: { url: imageUrl }, source_route: '/api/generate-image' });
+    // Ad images: read the text in the image and check it against the ad's
+    // brand. Part of the image's price; never fails the request.
+    const brandCheck = _imgBrand ? await _checkImageBrand(imageUrl, _imgBrand) : undefined;
+    if (brandCheck) console.log(`[Image] brand check: ${brandCheck.status}${brandCheck.wrongBrand.length ? ' (' + brandCheck.wrongBrand.join(', ') + ')' : ''}`);
+    _recordCreativeAsset(req.user && req.user.id, { kind: imageType || 'image', title: prompt.slice(0, 80), content: brandCheck ? { url: imageUrl, brandCheck } : { url: imageUrl }, source_route: '/api/generate-image' });
     if (reservation) creditManager.finalizeCreditLog(reservation, 'image_generation', { provider: 'aiml', success: true, route: req.path }).catch(() => {});
     if (firstAdClaim) { const li = (aiUsage.current() || {}).lastImage || {}; firstAd.recordSuccess(firstAdClaim, li); }
-    res.json({ imageUrl });
+    res.json(brandCheck ? { imageUrl, brandCheck, adBrand: { name: _imgBrand.name || null, isAccountBrand: _imgBrand.isAccountBrand } } : { imageUrl });
   } catch (err) {
     console.error('[Image] AIML error:', err.message);
     if (_isProviderUnavailable(err)) return _handleProviderUnavailable(reservation, 'image_generation', err, req, res);
@@ -6438,9 +6491,13 @@ async function _generateAdPackage({ user, product, goal, platform, brandCore, pr
   // _gatherBusinessContext is different: it independently re-fetches brand
   // data from the DB regardless of what was sent, so it needs the explicit
   // flag (see skipBrandVoice inside that function).
-  const brandSection = _buildCampaignBrandSection(brandCore);
-  const _bizCtx = user ? await _gatherBusinessContext(user.id, { skipBrandVoice: !!brandIdentityDisabled }).catch(() => null) : null;
-  const businessSection = _bizCtx ? `\n\nBUSINESS KNOWLEDGE (real, stored data about this business — use it instead of generic copy; if competitor info is present, use it only for positioning, never copy competitor content):\n${_bizCtx.text}` : '';
+  // Ad brand separation: an ad for another brand gets none of the account's
+  // own identity (brand core, business knowledge, logo, website).
+  const _adBrand = await _resolveAdBrand(user && user.id, brief && brief.brandName);
+  const _ownBrand = _adBrand.isAccountBrand;
+  const brandSection = _ownBrand ? _buildCampaignBrandSection(brandCore) : '';
+  const _bizCtx = user && _ownBrand ? await _gatherBusinessContext(user.id, { skipBrandVoice: !!brandIdentityDisabled }).catch(() => null) : null;
+  const businessSection = (_bizCtx ? `\n\nBUSINESS KNOWLEDGE (real, stored data about this business — use it instead of generic copy; if competitor info is present, use it only for positioning, never copy competitor content):\n${_bizCtx.text}` : '') + adBrand.copySection(_adBrand);
   const productImageNote = (Array.isArray(productImages) && productImages.length)
     ? `\n\nPRODUCT ASSETS: The user has uploaded ${productImages.length} product image(s). Describe visual concepts that showcase the actual product photography — not stock imagery. Reference realistic product shots in imagePrompts.`
     : '';
@@ -6532,6 +6589,7 @@ async function _generateAdPackage({ user, product, goal, platform, brandCore, pr
   let briefSection = '';
   if (_b) {
     const lines = [];
+    if (_b.brandName) lines.push(`- Brand on this ad: ${_b.brandName}`);
     if (_b.productName) lines.push(`- Product or service: ${_b.productName}`);
     if (_b.description) lines.push(`- What it is (the user's own description): ${_b.description}`);
     if (_b.price != null && _b.currency) lines.push(`- Product price (confirmed by the user — the ONLY price you may mention; write it in the ad language's usual format): ${_b.price === 0 ? `0 ${_b.currency} (the product is free)` : `${_b.price.toFixed(createCompat.currencyDecimals(_b.currency))} ${_b.currency}`}`);
@@ -6689,8 +6747,9 @@ ${platformRules}
 - Performance scores are integers 0-100
 - conversionPotential: "High", "Medium", or "Low"${goalSection}${objectiveSection}${briefSection}${languageSection}${factsRule}${brandSection}${businessSection}${productImageNote}${pageContextSection}${referenceAdSection}${researchSection}${notesSection}`;
 
-  const userMsg = brandCore && brandCore.name
-    ? `Brand: ${brandCore.name}\nProduct/Service: ${product}\nGoal: ${goal}\nPlatform: ${platform}`
+  const _brandForMsg = _ownBrand ? ((brandCore && brandCore.name) || (brief && brief.brandName) || '') : _adBrand.name;
+  const userMsg = _brandForMsg
+    ? `Brand: ${_brandForMsg}\nProduct/Service: ${product}\nGoal: ${goal}\nPlatform: ${platform}`
     : `Product/Service: ${product}\nGoal: ${goal}\nPlatform: ${platform}`;
 
   const raw = await _aimlText('ads-copy', system, userMsg, { max_tokens: 8000 });
@@ -6714,7 +6773,13 @@ ${platformRules}
   // review screen has one authoritative field to read ("was Brand Identity
   // actually used for this generation") rather than re-deriving it from
   // whether brandSection happened to be non-empty.
-  pkg.brandIdentityEnabled = !brandIdentityDisabled;
+  pkg.brandIdentityEnabled = !brandIdentityDisabled && _ownBrand;
+  // The brand this ad is for (Launch, image generation and Chat read it).
+  pkg.adBrand = { name: _adBrand.name || null, isAccountBrand: _ownBrand, excluded: _adBrand.excluded };
+  // Image prompts never carry another brand's (or CAMO's) name forward.
+  (pkg.visualConcepts || []).forEach((vc) => {
+    if (vc && Array.isArray(vc.imagePrompts)) vc.imagePrompts = vc.imagePrompts.map((ip) => adBrand.scrubPrompt(ip, _adBrand.excluded));
+  });
   // Create 2.0 — what the user actually chose, force-written (same
   // guarantee as goal above) so Launch, reopened campaigns and Chat read the
   // real settings, not an AI echo. Older packages simply lack pkg.inputs.
@@ -6724,7 +6789,7 @@ ${platformRules}
       format: format || null,
       language: (brief && brief.language) || null,
       languageSource: (brief && brief.languageSource) || null,
-      brief: brief ? { productName: brief.productName, description: brief.description, website: brief.website, price: brief.price, currency: brief.currency, offer: brief.offer, audience: brief.audience, tone: brief.tone, styles: brief.styles, notes: brief.notes } : null,
+      brief: brief ? { brandName: brief.brandName || null, productName: brief.productName, description: brief.description, website: brief.website, price: brief.price, currency: brief.currency, offer: brief.offer, audience: brief.audience, tone: brief.tone, styles: brief.styles, notes: brief.notes } : null,
       imageSource: format === 'image' ? ((brief && brief.imageSource) || 'ai') : null,
     };
     // The same estimate the Review step showed, from the server's own
@@ -6744,6 +6809,13 @@ ${platformRules}
   if (platform === 'snapchat' && format) { pkg.snapchatAds = pkg.snapchatAds || {}; pkg.snapchatAds.creativeType = format === 'video' ? 'video' : 'image'; }
   // The website the user gave in Create is their landing page: Launch shows
   // it for confirmation instead of asking for it a second time.
+  // strategy.landingPageUrl means "the user gave this page" (campaignSpec
+  // destinationOf). A URL the AI wrote there itself is only a suggestion:
+  // Launch asks the user to confirm it instead of marking it ready.
+  if (pkg.strategy && pkg.strategy.landingPageUrl && !(brief && brief.website && String(pkg.strategy.landingPageUrl).trim() === String(brief.website).trim())) {
+    pkg.strategy.suggestedLandingPageUrl = pkg.strategy.landingPageUrl;
+    delete pkg.strategy.landingPageUrl;
+  }
   if (brief && brief.website && !(pkg.strategy && pkg.strategy.landingPageUrl)) pkg.strategy.landingPageUrl = brief.website;
   // Same guarantee as pkg.strategy.goal above, extended to the
   // platform-specific objective/campaign type (Part 19/22): the AI only
@@ -6914,9 +6986,11 @@ app.post('/api/ai/create-ad', requireSubOrOnboardingGen, paidActions.laneGuard('
   // event — events_once_per_user_idx; the Set avoids repeat inserts per process).
   if (req.user && !_firstAdStartedSeen.has(req.user.id)) { _firstAdStartedSeen.add(req.user.id); onboarding.recordEvent({ name: 'first_ad_started', userId: req.user.id }); }
 
-  const brandSection = _buildCampaignBrandSection(brandCore);
-  const _bizCtx = req.user ? await _gatherBusinessContext(req.user.id, { skipBrandVoice: !!brandIdentityDisabled }).catch(() => null) : null;
-  const businessSection = _bizCtx ? `\n\nBUSINESS KNOWLEDGE (real, stored data about this business — use it instead of generic copy; if competitor info is present, use it only for positioning, never copy competitor content):\n${_bizCtx.text}` : '';
+  // Concepts mode only (full mode resolves the ad brand in _generateAdPackage).
+  const _conceptBrand = mode === 'concepts' ? await _resolveAdBrand(req.user && req.user.id, brief && brief.brandName) : { isAccountBrand: true };
+  const brandSection = _conceptBrand.isAccountBrand ? _buildCampaignBrandSection(brandCore) : '';
+  const _bizCtx = req.user && mode === 'concepts' && _conceptBrand.isAccountBrand ? await _gatherBusinessContext(req.user.id, { skipBrandVoice: !!brandIdentityDisabled }).catch(() => null) : null;
+  const businessSection = (_bizCtx ? `\n\nBUSINESS KNOWLEDGE (real, stored data about this business — use it instead of generic copy; if competitor info is present, use it only for positioning, never copy competitor content):\n${_bizCtx.text}` : '') + adBrand.copySection(_conceptBrand);
   const productImageNote = (Array.isArray(productImages) && productImages.length)
     ? `\n\nPRODUCT ASSETS: The user has uploaded ${productImages.length} product image(s). Describe visual concepts that showcase the actual product photography â€” not stock imagery. Reference realistic product shots in imagePrompts.`
     : '';
@@ -6960,8 +7034,9 @@ Reply ONLY with valid JSON array (no markdown, no extra text):
 - creative: brief creative direction (1 sentence)
 - visual: visual description (1 sentence)${brandSection ? '\n\n' + brandSection.trim() : ''}${businessSection}`;
 
-    const conceptsUserMsg = brandCore && brandCore.name
-      ? `Brand: ${brandCore.name}\nProduct/Service: ${product}\nGoal: ${goal || 'Sales'}\nPlatforms: ${platList}`
+    const _cbName = _conceptBrand.isAccountBrand ? (brandCore && brandCore.name) : _conceptBrand.name;
+    const conceptsUserMsg = _cbName
+      ? `Brand: ${_cbName}\nProduct/Service: ${product}\nGoal: ${goal || 'Sales'}\nPlatforms: ${platList}`
       : `Product/Service: ${product}\nGoal: ${goal || 'Sales'}\nPlatforms: ${platList}`;
     try {
       const raw = await _aimlText('ads-copy', system, conceptsUserMsg, { max_tokens: 1800 });
@@ -7340,15 +7415,17 @@ You are a senior marketing strategist, not a generic chatbot — assume responsi
         }
       }
       const raw = await _aimlChat(messages, { max_tokens: pricing.CHAT_LIMITS.maxTokens });
+      // A tool call anywhere in the reply (often after a sentence) is run;
+      // the JSON itself is never shown (services/chatToolIntent.js).
       const intent = _parseToolIntent(raw);
 
-      if (!intent) { reply = raw; break; }
+      if (!intent) { reply = chatToolIntent.sanitizeReply(raw, toolRouter.toolNames()) || null; break; }
 
       // A tool outside the restricted mode's set is never run (the model was
       // never offered it); research follow-ups get no tools at all.
       if (researchFollowup || (allowedTools && !allowedTools.has(intent.tool))) { reply = chatEntitled ? "I wasn't able to complete that — could you rephrase?" : restrictedDecline; break; }
       const tool = toolRouter.getTool(intent.tool);
-      if (!tool) { reply = raw; break; } // AI named an unknown tool — fall back to the raw text rather than erroring
+      if (!tool) { reply = intent.preface || null; break; } // AI named an unknown tool: show only its plain text, never the JSON
 
       if (tool.requiresConfirmation && !req.user) {
         reply = "You'll need to be signed in with a connected ad account for me to do that.";
@@ -7366,7 +7443,7 @@ You are a senior marketing strategist, not a generic chatbot — assume responsi
       }
       if (result.clarification) { reply = result.clarification; break; }
       if (result.unsupported) { reply = result.unsupported; break; }
-      if (result.pendingAction) { pendingAction = result.pendingAction; break; }
+      if (result.pendingAction) { pendingAction = result.pendingAction; if (intent.preface) pendingAction.preface = chatToolIntent.sanitizeReply(intent.preface, toolRouter.toolNames()).slice(0, 600); break; }
 
       if (result.executed) {
         let card = null;
@@ -7396,6 +7473,7 @@ You are a senior marketing strategist, not a generic chatbot — assume responsi
     if (reservation) creditManager.finalizeCreditLog(reservation, 'ai_chat', { provider: 'aiml', success: true, route: req.path }).catch(() => {});
     if (pendingAction) return res.json({ pendingAction, toolResults: _results });
     if (!reply) paidActions.markFailed('no_reply'); // no usable answer → refund
+    if (reply) reply = chatToolIntent.sanitizeReply(reply, toolRouter.toolNames()) || lastToolMessage || null;
     res.json({ reply: reply || "I wasn't able to complete that — could you rephrase?", usedContext: businessContext ? businessContext.sources : undefined, appliedEdit: appliedEdit || undefined, toolResults: _results, agent: agentDef ? { id: agentDef.id, name: agentDef.name } : undefined });
   } catch (err) {
     console.error('[ai/chat] error:', err.message);
@@ -7430,14 +7508,9 @@ function _resolveChatMode(body, chatEntitled, plan) {
   return null;
 }
 
+const chatToolIntent = require('./services/chatToolIntent');
 function _parseToolIntent(raw) {
-  const cleaned = String(raw || '').replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
-  if (!cleaned.startsWith('{')) return null;
-  try {
-    const obj = JSON.parse(cleaned);
-    if (obj && typeof obj.tool === 'string') return obj;
-  } catch (_) { /* not a tool intent — plain reply */ }
-  return null;
+  return chatToolIntent.parse(raw);
 }
 
 // ── CAMO — execute a confirmed action ─────────────────────
@@ -7451,7 +7524,7 @@ app.post('/api/ai/execute', requireSubIfAuthed, async (req, res) => {
   const toolCtx = { user: req.user, authHeader: req.headers.authorization || '' };
   const result = await toolRouter.executeAction(actionId, req.user, toolCtx);
   if (!result.ok) return res.status(result.status || 500).json({ error: result.error });
-  res.json({ message: result.message, card: result.card || undefined });
+  res.json({ message: result.message, card: result.card || undefined, appliedEdit: result.tool && AD_EDIT_TOOL_NAMES.has(result.tool) ? { tool: result.tool, execResult: result.execResult } : undefined });
 });
 
 // ── Normalized campaign structure (Campaign Structure Engine) ─────────────
@@ -15928,7 +16001,7 @@ onboardingFlow.init({
 });
 
 function _flowError(res, where, err) {
-  if (err instanceof onboardingFlow.FlowError) return res.status(err.status).json({ error: err.message, code: err.code, missing: err.details || undefined });
+  if (err instanceof onboardingFlow.FlowError) return res.status(err.status).json({ error: err.message, code: err.code, missing: err.details || undefined, retryAt: err.retryAt || undefined });
   if (err && err.code === 'AI_SPEND_LIMIT') return res.status(503).json({ error: 'CAMO is busy right now. Please try again in a few minutes.', code: 'BUSY' });
   if (err && err.code === 'AGENT_LOOKUP_FAILED') return res.status(503).json({ error: err.message, code: err.code });
   console.error('[onboarding/' + where + ']', err && (err.code || err.message));

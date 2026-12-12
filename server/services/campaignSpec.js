@@ -301,8 +301,11 @@ function destinationOf(pkg, platform, profile) {
   const s = pkg.strategy || {};
   const o = pkg[PK[platform]] || {};
   const field = platform === 'pinterest' ? 'destinationUrl' : 'finalUrl';
-  const fromPkg = _str(s.landingPageUrl || o[field] || pkg.websiteUrl || s.websiteUrl);
+  const fromPkg = _str(s.landingPageUrl || o[field] || pkg.websiteUrl || s.websiteUrl || s.suggestedLandingPageUrl);
   if (fromPkg) return { url: fromPkg, source: s.landingPageUrl ? 'user' : 'ai' };
+  // An ad for another brand (pkg.adBrand, services/adBrand.js) never lands
+  // on the account's own website by default.
+  if (pkg.adBrand && pkg.adBrand.isAccountBrand === false) return { url: '', source: 'missing' };
   const site = _str(profile && profile.website);
   if (site) return { url: /^https?:\/\//i.test(site) ? site : 'https://' + site, source: 'profile' };
   return { url: '', source: 'missing' };
@@ -313,6 +316,39 @@ function imagesOf(pkg, platform) {
   const primary = o.imageUrl || (platform === 'meta' ? o.uploadedImageUrl : null) || (vcs[0] && vcs[0].generatedImageUrl) || null;
   const all = Array.from(new Set([primary].concat(vcs.map((v) => v.generatedImageUrl)).filter(Boolean)));
   return { primary, all };
+}
+// The brand/text check of each AI image that will be published (made by
+// POST /api/generate-image, stored on pkg.visualConcepts[i].brandCheck).
+// Own uploaded images (source 'own') are the user's and aren't checked.
+function brandChecksOf(pkg, images) {
+  const used = new Set(images.all || []);
+  const out = [];
+  (pkg.visualConcepts || []).forEach((v, i) => {
+    if (!v || !v.generatedImageUrl || !used.has(v.generatedImageUrl) || v.imageSource === 'own') return;
+    // Images from before the check existed carry no imageSource: nothing is
+    // known about them, so they aren't flagged (a stored check still counts).
+    if (!v.imageSource && !v.brandCheck) return;
+    const c = v.brandCheck && typeof v.brandCheck === 'object' ? v.brandCheck : null;
+    out.push({ index: i, url: v.generatedImageUrl, status: c ? String(c.status || 'unchecked') : 'unchecked', wrongBrand: c && Array.isArray(c.wrongBrand) ? c.wrongBrand.slice(0, 5) : [], otherText: c && Array.isArray(c.otherText) ? c.otherText.slice(0, 5) : [] });
+  });
+  return out;
+}
+
+// Daily budget sanity guard. A typo like 99,999 must never be marked READY.
+// Thresholds are in euros and converted with rough, fixed rates (this is a
+// safety net, not a price): above CONFIRM the amount must be confirmed once
+// (the exact amount), above MAX it is refused. Unknown currency (no ad
+// account connected yet) is compared as if it were euros.
+const BUDGET_GUARD = { confirmAboveEur: 500, maxEur: 25000 };
+const EUR_PER_UNIT_INV = { EUR: 1, USD: 1.1, GBP: 0.86, CHF: 0.95, SEK: 11.5, NOK: 11.8, DKK: 7.46, PLN: 4.3, CZK: 25, HUF: 400, RON: 5, BGN: 1.96, CAD: 1.5, AUD: 1.65, NZD: 1.8, JPY: 165, KRW: 1500, INR: 92, BRL: 6, MXN: 20, ZAR: 20, TRY: 38, AED: 4, SAR: 4.1, SGD: 1.45, HKD: 8.5, CNY: 7.8, TWD: 35, THB: 38, IDR: 17500, PHP: 63, MYR: 5, ILS: 4, CLP: 1000, COP: 4500, ARS: 1000, ISK: 150, VND: 28000, PYG: 8500 };
+function budgetLimits(currency) {
+  const f = EUR_PER_UNIT_INV[String(currency || '').toUpperCase()] || 1;
+  const round = (n) => { const m = Math.pow(10, Math.max(0, String(Math.round(n)).length - 2)); return Math.round(n / m) * m; };
+  return { confirmAbove: round(BUDGET_GUARD.confirmAboveEur * f), max: round(BUDGET_GUARD.maxEur * f), currency: currency ? String(currency).toUpperCase() : null };
+}
+function _budgetCurrencyOf(pkg, platform) {
+  const br = pkg && pkg.strategy && pkg.strategy.budgetRecommendation;
+  return platform === 'google' && br && typeof br === 'object' ? br.currency || null : null;
 }
 function videoOf(pkg, platform) {
   const o = pkg[PK[platform]] || {};
@@ -332,8 +368,21 @@ function variantsOf(pkg, platform, campaignName) {
   const imgs = imagesOf(pkg, platform);
   const vcs = pkg.visualConcepts || [];
   const concepts = Array.isArray(pkg.concepts) ? pkg.concepts : [];
+  // Copy the user edited in the ad editor (inline or via Chat) is written to
+  // the platform object and listed in pkg.editedCopy; it then applies to
+  // every ad, ahead of the generated concept copy.
+  const ed = pkg.editedCopy && typeof pkg.editedCopy === 'object' ? pkg.editedCopy : {};
   const out = concepts.map((c) => {
-    const copy = (c && c.adCopy) || {};
+    const copy = Object.assign({}, (c && c.adCopy) || {});
+    if (platform === 'tiktok') {
+      if (ed.headline && o.hook) { copy.headline = o.hook; c = Object.assign({}, c, { hook: o.hook }); }
+      if (ed.description && o.script) copy.primaryText = o.script;
+    } else {
+      if (ed.headline && (o.headline || o.title)) copy.headline = o.headline || o.title;
+      if (ed.primaryText && o.primaryText) copy.primaryText = o.primaryText;
+      if (ed.description && o.description) { copy.description = o.description; if (platform === 'pinterest') copy.primaryText = o.description; }
+    }
+    if (ed.cta && o.cta) c = Object.assign({}, c, { cta: o.cta });
     const vc = vcs.find((v) => v && c && v.conceptRef === c.angle);
     if (platform === 'tiktok') {
       const hook = (c && (c.hook || copy.headline)) || o.hook || o.opening3Seconds || campaignName;
@@ -428,7 +477,8 @@ function buildSpec(pkg, platform, ctx) {
     status: 'PAUSED',
     campaign: { name, goal },
     targeting: { countries, languages, ageMin, ageMax },
-    budget: { amount: budget.amount, suggestion: budget.suggestion || null, period: 'DAILY', currency: opt.currency || budget.currency || null },
+    budget: { amount: budget.amount, suggestion: budget.suggestion || null, period: 'DAILY', currency: opt.currency || budget.currency || null, highConfirmed: budget.amount != null && Number(ov.budgetConfirmedAmount) === budget.amount },
+    brand: { name: (pkg.adBrand && _str(pkg.adBrand.name)) || null, isAccountBrand: !(pkg.adBrand && pkg.adBrand.isAccountBrand === false), imageChecks: brandChecksOf(pkg, images) },
     tracking: { destinationUrl: dest.url, utm, urlParams },
     adGroups: [],
     assets: {},
@@ -765,6 +815,11 @@ function validate(spec, ctx) {
         if (!(spec.budget.amount > TIKTOK_MIN_ADGROUP_DAILY)) add('error', 'budget.amount', 'tiktok_budget_min', 'TikTok requires a daily ad group budget above ' + TIKTOK_MIN_ADGROUP_DAILY + ' (' + (cur || 'USD/EUR') + '). Set at least ' + (TIKTOK_MIN_ADGROUP_DAILY + 1) + ' per day.', { params: { min: TIKTOK_MIN_ADGROUP_DAILY, currency: cur || 'USD/EUR', atLeast: TIKTOK_MIN_ADGROUP_DAILY + 1 } });
       } else add('warning', 'budget.amount', 'tiktok_budget_currency', 'TikTok sets minimum budgets per currency. Check the minimum for ' + cur + ' in TikTok Ads Manager.', { params: { currency: cur } });
     }
+    const lim = budgetLimits(spec.budget.currency);
+    const curTxt = lim.currency ? ' ' + lim.currency : '';
+    if (spec.budget.amount > lim.max) add('error', 'budget.amount', 'budget_too_high', 'A daily budget of ' + spec.budget.amount + curTxt + ' is above CAMO’s safety limit of ' + lim.max + curTxt + ' per day. Check the amount; for larger budgets set them in the platform’s own Ads Manager.', { params: { amount: spec.budget.amount, max: lim.max, currency: lim.currency || '' } });
+    else if (spec.budget.amount > lim.confirmAbove && !spec.budget.highConfirmed) add('error', 'budget.amount', 'budget_high_unconfirmed', 'A daily budget of ' + spec.budget.amount + curTxt + ' is unusually high (more than ' + lim.confirmAbove + curTxt + ' per day). Check it isn’t a typo, then confirm this exact amount.', { variant: 'confirm', params: { amount: spec.budget.amount, threshold: lim.confirmAbove, currency: lim.currency || '' } });
+    if (!spec.budget.currency) add('warning', 'budget.currency', 'budget_currency_unknown', 'The budget is in your ad account’s currency. CAMO can show it once the ad account is connected.');
     if (p === 'meta' && spec.budget.amount < 1) add('error', 'budget.amount', 'budget_min', 'Meta needs a daily budget of at least 1.', { params: { platform: 'Meta' } });
     if (p === 'google' && spec.budget.amount < 1) add('error', 'budget.amount', 'budget_min', 'Google Ads needs a daily budget of at least 1.', { params: { platform: 'Google Ads' } });
   }
@@ -773,6 +828,18 @@ function validate(spec, ctx) {
   const u = validUrl(spec.tracking.destinationUrl);
   if (u === 'missing') add('error', 'tracking.destinationUrl', 'url_missing', 'Add the page people land on after clicking the ad.');
   else if (u === 'invalid') add('error', 'tracking.destinationUrl', 'url_invalid', 'The destination “' + spec.tracking.destinationUrl + '” isn’t a valid web address (start with https://).', { params: { url: spec.tracking.destinationUrl } });
+  // A web address the AI wrote is a guess; it is never published unconfirmed.
+  else if (spec.sources && spec.sources.destinationUrl === 'ai') add('error', 'tracking.destinationUrl', 'url_unconfirmed', 'Confirm the page people land on. CAMO suggested ' + spec.tracking.destinationUrl + ', but only a page you give is used.', { variant: 'suggested', params: { url: spec.tracking.destinationUrl } });
+  else if (spec.sources && spec.sources.destinationUrl === 'profile') add('warning', 'tracking.destinationUrl', 'url_from_profile', 'People land on your business website (' + spec.tracking.destinationUrl + '). Change it if this ad should open a specific page.', { params: { url: spec.tracking.destinationUrl } });
+
+  // Brand on the image: an AI image showing another brand (or CAMO's own
+  // name) can never be READY; readable text and unchecked images are warnings.
+  for (const c of (spec.brand && spec.brand.imageChecks) || []) {
+    const n = c.index + 1;
+    if (c.status === 'wrong_brand') add('error', 'creative.brand', 'image_wrong_brand', 'Image ' + n + ' shows ' + c.wrongBrand.map((w) => '“' + w + '”').join(', ') + (spec.brand.name ? ', not ' + spec.brand.name : '') + '. Generate a new image or use your own.', { params: { n, found: c.wrongBrand.join(', '), brand: spec.brand.name || '' } });
+    else if (c.status === 'text') add('warning', 'creative.brand', 'image_text', 'Image ' + n + ' contains text: ' + c.otherText.map((w) => '“' + w + '”').join(', ') + '. Check it fits your ad.', { params: { n, found: c.otherText.join(', ') } });
+    else if (c.status === 'unchecked') add('warning', 'creative.brand', 'image_unchecked', 'CAMO couldn’t check image ' + n + ' for wrong logos or text. Look at it before you launch.', { params: { n } });
+  }
 
   // Structure set per ad (manual Create): the platform's (or CAMO's) limits.
   if (spec.structure && spec.structure.explicit) {
@@ -789,7 +856,7 @@ function validate(spec, ctx) {
     if (spec.compliance.euTargeted && !(spec.compliance.dsaBeneficiary && spec.compliance.dsaPayor)) add('error', 'compliance.dsa', 'dsa_missing', 'Ads shown in the EU must name who benefits from the ad and who pays for it. Add your business name in your business profile, or set them here.');
     if (spec.tracking.needsConversion) {
       if (opt.pixels && !opt.pixels.length) add('error', 'tracking.pixelId', 'pixel_none', 'This ' + goal + ' campaign optimises for conversions on your website, which needs a Meta Pixel. Add one in Meta Events Manager, or change the objective to Traffic or Awareness.', { params: { goal } });
-      else if (!spec.tracking.pixelId) add('error', 'tracking.pixelId', 'pixel_choose', opt.pixels ? 'Choose which Meta Pixel measures conversions for this campaign.' : 'CAMO couldn’t check your Meta Pixels. Reconnect Meta and try again.', opt.pixels ? undefined : { variant: 'unchecked' });
+      else if (!spec.tracking.pixelId) add('error', 'tracking.pixelId', 'pixel_choose', opt.pixels ? 'Choose which Meta Pixel measures conversions for this campaign.' : (opt.connected ? 'CAMO couldn’t check your Meta Pixels. Reconnect Meta and try again.' : 'Connect your Meta ad account in Ad Platforms so CAMO can check your Meta Pixel.'), opt.pixels ? undefined : { variant: opt.connected ? 'unchecked' : 'not_connected' });
       else if (opt.pixels && !opt.pixels.some((x) => x.id === spec.tracking.pixelId)) add('error', 'tracking.pixelId', 'pixel_unknown', 'The selected Meta Pixel isn’t on this ad account anymore. Choose another one.');
     }
     if (!spec.identity.pageId) add('error', 'identity.pageId', 'page_missing', 'Connect a Facebook Page in Connections. Meta ads run under a Page.');
@@ -900,7 +967,7 @@ function validate(spec, ctx) {
   if (p === 'pinterest') {
     if (spec.tracking.needsConversion) {
       if (opt.conversionTags && !opt.conversionTags.length) add('error', 'tracking.conversionTagId', 'tag_none', 'Pinterest ' + goal + ' campaigns optimise for conversions and need a Pinterest Tag. Add one in Pinterest Ads Manager, or choose Awareness or Traffic.', { params: { goal } });
-      else if (!spec.tracking.conversionTagId) add('error', 'tracking.conversionTagId', 'tag_choose', opt.conversionTags ? 'Choose which Pinterest Tag measures conversions.' : 'CAMO couldn’t check your Pinterest Tags. Reconnect Pinterest and try again.', opt.conversionTags ? undefined : { variant: 'unchecked' });
+      else if (!spec.tracking.conversionTagId) add('error', 'tracking.conversionTagId', 'tag_choose', opt.conversionTags ? 'Choose which Pinterest Tag measures conversions.' : (opt.connected ? 'CAMO couldn’t check your Pinterest Tags. Reconnect Pinterest and try again.' : 'Connect your Pinterest ad account in Ad Platforms so CAMO can check your Pinterest Tag.'), opt.conversionTags ? undefined : { variant: opt.connected ? 'unchecked' : 'not_connected' });
     }
     if (spec.creative.wantsVideo && spec.creative.format !== 'VIDEO') {
       if (spec.creative.videoPending) add('error', 'creative.video', 'video_pending', 'This Pin is set to video and the video is still being generated. It can be published once the video is ready.', { variant: 'pinterest' });
@@ -1023,7 +1090,7 @@ function checklist(spec, issues) {
     copy: () => p === 'google' ? (spec.assets.headlines.length + ' headlines · ' + spec.assets.descriptions.length + ' descriptions.') : p === 'pinterest' ? ('Pin title: “' + spec.pin.title + '”.') : (ads + ' ad' + (ads === 1 ? '' : 's') + ' with text.'),
     keywords: () => { const n = spec.adGroups.reduce((s, g) => s + ((g.keywords || []).length), 0); return n + ' keyword' + (n === 1 ? '' : 's') + (spec.assets.callouts.length ? ' · ' + spec.assets.callouts.length + ' callouts' : '') + '.'; },
     destination: () => spec.tracking.destinationUrl || '',
-    budget: () => spec.budget.amount ? spec.budget.amount + cur + ' per day' + (p === 'snapchat' && spec.adGroups.length > 1 ? ' (' + spec.budget.perAdSquad + cur + ' per ad squad).' : '.') : '',
+    budget: () => spec.budget.amount ? spec.budget.amount + (cur || ' (ad account currency)') + ' per day' + (p === 'snapchat' && spec.adGroups.length > 1 ? ' (' + spec.budget.perAdSquad + cur + ' per ad squad).' : '.') : '',
     targeting: () => [spec.targeting.countries.map(countryName).join(', '), 'Ages ' + spec.targeting.ageMin + '–' + spec.targeting.ageMax + (spec.targeting.ageMax >= 65 ? '+' : ''), spec.targeting.placementLabel].filter(Boolean).join(' · '),
     tracking: () => !spec.tracking.needsConversion ? 'Not needed for this objective.' : (p === 'meta' ? 'Meta Pixel selected · ' + spec.tracking.conversionEvent : p === 'pinterest' ? 'Pinterest Tag selected · ' + spec.tracking.conversionEvent : 'Conversion tracking is set up.'),
     compliance: () => 'Special ad categories confirmed' + (spec.compliance && spec.compliance.euTargeted ? ' · EU transparency: ' + spec.compliance.dsaBeneficiary : '') + '.',
@@ -1073,7 +1140,8 @@ function checklist(spec, issues) {
 //   removeAdGroup:index, snippetHeader }
 // Validated per field; anything that can't be applied is returned in
 // `rejected` with the reason — never silently coerced into something else.
-function applyChanges(pkg, platform, changes) {
+function applyChanges(pkg, platform, changes, ctx) {
+  const _acctCurrency = (ctx && ctx.options && ctx.options.currency) || null;
   const out = _clone(pkg || {});
   out.spec = out.spec && typeof out.spec === 'object' ? out.spec : {};
   out.spec.version = SPEC_VERSION;
@@ -1104,10 +1172,14 @@ function applyChanges(pkg, platform, changes) {
     if (!n) no('budget.amount', 'The budget must be a positive number.', 'budget_invalid');
     else if (platform === 'snapchat' && n < SNAP.LIMITS.MIN_DAILY) no('budget.amount', 'Snapchat needs at least ' + SNAP.LIMITS.MIN_DAILY + ' per day.', 'snapchat_budget_min', { min: SNAP.LIMITS.MIN_DAILY });
     else if (platform === 'tiktok' && !(n > TIKTOK_MIN_ADGROUP_DAILY)) no('budget.amount', 'TikTok needs more than ' + TIKTOK_MIN_ADGROUP_DAILY + ' per day.', 'tiktok_budget_min', { min: TIKTOK_MIN_ADGROUP_DAILY });
+    else if (n > budgetLimits(_acctCurrency || _budgetCurrencyOf(out, platform)).max) { const lim = budgetLimits(_acctCurrency || _budgetCurrencyOf(out, platform)); no('budget.amount', 'That is above CAMO’s safety limit of ' + lim.max + (lim.currency ? ' ' + lim.currency : '') + ' per day. Check the amount.', 'budget_too_high', { max: lim.max, currency: lim.currency || '' }); }
     else {
       const v = Math.round(n * 100) / 100;
       if (platform === 'google') { out.strategy = out.strategy || {}; const prev = out.strategy.budgetRecommendation; out.strategy.budgetRecommendation = { amount: v, currency: (prev && typeof prev === 'object' && prev.currency) || null }; }
       else { out[pk] = out[pk] || {}; out[pk].budget = v; }
+      // A changed amount needs its own confirmation if it's unusually high.
+      if (Number(ov.budgetConfirmedAmount) !== v) delete ov.budgetConfirmedAmount;
+      if (changes.budgetConfirmed === true) ov.budgetConfirmedAmount = v;
       ok('budget.amount', 'Daily budget: ' + v);
     }
   }
@@ -1132,6 +1204,12 @@ function applyChanges(pkg, platform, changes) {
       if (prevGoal !== g) { delete ov.conversionEvent; if (g !== 'Sales' && g !== 'Leads') { delete ov.pixelId; delete ov.conversionTagId; } }
       ok('campaign.goal', 'Objective: ' + g + (prevGoal !== g ? ' (optimisation, bidding and conversion settings follow)' : ''));
     }
+  }
+  // Confirm an unusually high daily budget as it stands (the exact amount).
+  if (changes.budget == null && changes.budgetConfirmed === true) {
+    const b = budgetOf(out, platform);
+    if (b.amount) { ov.budgetConfirmedAmount = b.amount; ok('budget.amount', 'Daily budget confirmed: ' + b.amount); }
+    else no('budget.amount', 'There is no daily budget to confirm yet.', 'budget_invalid');
   }
   if (changes.destinationUrl != null) {
     const u = _str(changes.destinationUrl);
@@ -1576,5 +1654,5 @@ module.exports = {
   META_PLACEMENTS, PINTEREST_CONVERSION_EVENTS, GOOGLE_SNIPPET_HEADERS, TIKTOK_MIN_ADGROUP_DAILY, SUPPORT, LIVE_UNVERIFIED, G,
   SNAPCHAT_MIN_DAILY: SNAP.LIMITS.MIN_DAILY,
   parseCountries, parseLanguages, isEu, countryName, validUrl,
-  buildSpec, validate, hasErrors, applyChanges, payloads, summary, metaCta, withParams, budgetOf, destinationOf, STRUCTURE_LIMITS, limitsFor, youtubeId, G_DISPLAY, G_DGV,
+  buildSpec, validate, hasErrors, applyChanges, budgetLimits, BUDGET_GUARD, payloads, summary, metaCta, withParams, budgetOf, destinationOf, STRUCTURE_LIMITS, limitsFor, youtubeId, G_DISPLAY, G_DGV,
 };

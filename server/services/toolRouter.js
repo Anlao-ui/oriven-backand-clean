@@ -139,7 +139,9 @@ async function executeAction(actionId, user, ctx) {
     // confirmed action. Never fails the action if building it fails.
     let card = null;
     if (typeof tool.formatCard === 'function') { try { card = tool.formatCard(execResult, entry.resolved) || null; } catch (_) { card = null; } }
-    return { ok: true, message, card };
+    // The tool and its raw result too, so an editor (the ad workspace) can
+    // apply what the confirmed action produced (e.g. a new image).
+    return { ok: true, message, card, tool: entry.tool, execResult };
   } catch (err) {
     console.error(`[ToolRouter] execute (confirmed) failed for ${entry.tool}:`, err.message);
     return { ok: false, status: 500, error: err.friendlyMessage || 'That action could not be completed. Please try again.' };
@@ -186,4 +188,6 @@ async function executeDirect(toolName, resolved, ctx) {
   }
 }
 
-module.exports = { register, getTool, getCatalogPrompt, resolveTool, executeAction, executeDirect };
+// Registered tool names (used to keep internal names out of chat replies).
+function toolNames() { return Array.from(TOOLS.keys()); }
+module.exports = { register, getTool, getCatalogPrompt, resolveTool, executeAction, executeDirect, toolNames };

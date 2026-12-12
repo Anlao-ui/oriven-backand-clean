@@ -183,13 +183,14 @@ function platformGuide(costs) {
   const c = costs || {};
   const n = (k) => (typeof c[k] === 'number' ? c[k] + ' credits' : 'credits');
   return `HOW CAMO WORKS (use this to guide the user; send them to the right place by name):
-- Control Center: the start page — business details, brand, audiences, competitors, connected ad accounts, Business memory, Marketing Plan and Progress.
+- Control Center: the start page — business details, brand, audiences, competitors, Business memory, Marketing Plan and Progress.
+- Ad Platforms (bottom of the sidebar): connect and reconnect Meta, Google, TikTok, Pinterest and Snapchat ad accounts, Pages and Pixels. Always call it Ad Platforms, never Control Center.
 - Research: market, competitor, audience and opportunity research from real web sources (${n('research_report')} per report; runs in the background for a few minutes; reports are kept in the Research library).
 - Create: builds a campaign — ad text and structure for Google, Meta, TikTok, Pinterest or Snapchat (${n('campaign_generation')}), plus images (${n('image_generation')} each) and 5-second videos (${n('video_generation')}). Drafts go to Launch.
 - Launch: review a draft's readiness by platform and publish it when the user chooses.
 - Campaigns: live performance by platform, campaign and date range.
 - Automations: schedules and rules for published campaigns that notify, ask first or act within limits (${n('automation')} to create one; runs are free).
-- My Content: saved images, videos, emails and pages. Settings: plan, credits, connections, language.
+- My Content: saved images, videos, emails and pages. Settings: plan, credits left, language.
 Each chat message costs ${n('ai_chat')}. The user buys a plan once (14 days to 12 months); credits come with it.
 
 WHAT YOU CAN DO YOURSELF (with the tools below): create a campaign draft, write headlines, CTAs, emails and landing pages, start and read research, list the user's campaigns and automations, refresh a campaign's numbers, pause/resume/rename/change the budget of a live campaign (after the user confirms), create an automation (after the user confirms), remember a business fact, check the credit balance, and open any page.
