@@ -88,7 +88,9 @@ const COLS = { // the original columns, to compare contents before/after
     CREATE TABLE public.publish_operations (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid, platform text, external_campaign_id text);
     CREATE TABLE public.automation_rules (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid, name text);
     CREATE TABLE public.integrations (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid, provider text, access_token text);
-    CREATE TABLE public.credit_transactions (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid, amount int);
+    CREATE TABLE public.credit_transactions (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid, amount int, created_at timestamptz DEFAULT now());
+    CREATE TABLE public.credit_actions (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid NOT NULL, lane text, status text, credits_cost int, charged boolean);
+    CREATE PUBLICATION supabase_realtime;
     DO $$ DECLARE t text; BEGIN FOREACH t IN ARRAY ARRAY['business_profile','brand_cores','onboarding_sessions','business_learnings','platform_analysis_cache','daily_briefing_cache','campaigns','publish_operations','automation_rules','integrations','credit_transactions'] LOOP
       EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t);
       EXECUTE format('CREATE POLICY own_rows ON public.%I FOR SELECT TO authenticated USING (auth.uid() = user_id)', t); END LOOP; END $$;
@@ -183,6 +185,55 @@ const COLS = { // the original columns, to compare contents before/after
   check('P2.9 no existing row changed by phase 2 (only rows added in the tests above)', JSON.parse(kept.profiles).length === 3 && JSON.parse(kept.integrations).length === 2 && kept.credit_transactions === before.credit_transactions);
   err = await tryExec(sql('2026-12-workspaces-phase2.sql'));
   check('P2.10 running phase 2 again: no error', !err, err && err.message);
+
+  // ── Team: invitations + chat (2026-12-workspace-team.sql) ──
+  console.log('\nTeam (2026-12-workspace-team.sql)');
+  err = await tryExec(sql('2026-12-workspace-team.sql'));
+  check('T.1 runs without error', !err, err && err.message);
+  err = await tryExec(sql('2026-12-workspace-team.sql'));
+  check('T.2 running it again: no error', !err, err && err.message);
+  const inv = (email, hash, status) => tryExec(`INSERT INTO public.workspace_invitations (workspace_id, email, role, token_hash, status, invited_by, expires_at) VALUES ('${wsBakery}', '${email}', 'editor', '${hash}', '${status || 'pending'}', '${A}', now() + interval '7 days')`);
+  err = await inv('c@example.invalid', 'h1');
+  check('T.3 an invitation can be stored', !err, err && err.message);
+  err = await inv('C@Example.invalid', 'h2');
+  check('T.4 one open invitation per address per workspace (case-insensitive)', !!err && /duplicate|unique/i.test(err.message));
+  err = await inv('c@example.invalid', 'h3', 'revoked');
+  check('T.5 … closed invitations don\u2019t block a new one', !err, err && err.message);
+  err = await inv('d@example.invalid', 'h1');
+  check('T.6 token hashes are unique', !!err && /duplicate|unique/i.test(err.message));
+  err = await tryExec(`INSERT INTO public.workspace_invitations (workspace_id, email, role, token_hash, expires_at) VALUES ('${wsBakery}', 'e@example.invalid', 'admin', 'h9', now())`);
+  check('T.7 only owner / editor / viewer roles', !!err && /check/i.test(err.message));
+  err = await tryExec(`INSERT INTO public.workspace_messages (workspace_id, user_id, body) VALUES ('${wsBakery}', '${A}', 'Hello team')`);
+  check('T.8 a chat message can be stored', !err, err && err.message);
+  err = await tryExec(`INSERT INTO public.workspace_messages (workspace_id, user_id, body) VALUES ('${wsBakery}', '${A}', '')`);
+  check('T.9 empty messages are refused', !!err);
+  let br = await asUser(A, `SELECT * FROM public.workspace_invitations`);
+  check('T.10 browsers can\u2019t read invitations (even the owner\u2019s own)', !!br.error || br.rows.length === 0, br);
+  // Realtime: a member's browser may READ its workspace's chat (RLS), nobody else's
+  await db.exec(`INSERT INTO public.workspace_members (workspace_id, user_id, role) VALUES ('${wsBakery}', '${A}', 'owner') ON CONFLICT DO NOTHING`); // the server adds this on create
+  br = await asUser(A, `SELECT body FROM public.workspace_messages`);
+  check('T.11 a member\u2019s browser can read its own workspace\u2019s chat (for Realtime)', !br.error && br.rows.length === 1 && br.rows[0].body === 'Hello team', br);
+  br = await asUser(B, `SELECT body FROM public.workspace_messages`);
+  check('T.11b … a non-member\u2019s browser sees nothing', !br.error && br.rows.length === 0, br);
+  br = await asUser(A, `INSERT INTO public.workspace_messages (workspace_id, user_id, body) VALUES ('${wsBakery}', '${A}', 'sneaky')`);
+  check('T.11c … and browsers can\u2019t write chat messages directly (only the server)', !!br.error, br);
+  await db.exec(`UPDATE public.workspaces SET archived_at = now() WHERE id = '${wsBakery}'`);
+  br = await asUser(A, `SELECT body FROM public.workspace_messages`);
+  check('T.11d … not even the owner once the workspace is archived', !br.error && br.rows.length === 0, br);
+  await db.exec(`UPDATE public.workspaces SET archived_at = NULL WHERE id = '${wsBakery}'`);
+  check('T.11e the chat table is in the supabase_realtime publication', (await one(`SELECT count(*)::int AS n FROM pg_publication_tables WHERE pubname = 'supabase_realtime' AND tablename = 'workspace_messages'`)).n === 1);
+  const cols = (await q(`SELECT table_name || '.' || column_name AS c FROM information_schema.columns WHERE table_schema = 'public' AND column_name IN ('payer_user_id', 'actor_user_id', 'workspace_id') AND table_name IN ('credit_actions', 'credit_transactions')`)).map((x) => x.c).sort();
+  check('T.11f team billing columns added (credit_actions.payer_user_id, credit_transactions.actor_user_id + workspace_id)', cols.join() === 'credit_actions.payer_user_id,credit_transactions.actor_user_id,credit_transactions.workspace_id', cols);
+  br = await asUser(A, `INSERT INTO public.workspace_invitations (workspace_id, email, role, token_hash, expires_at) VALUES ('${wsBakery}', 'x@example.invalid', 'owner', 'hx', now())`);
+  check('T.12 browsers can\u2019t create invitations', !!br.error, br);
+  const keptT = await snapshot();
+  check('T.13 no existing data changed', keptT.credit_transactions === before.credit_transactions && JSON.parse(keptT.profiles).length === 3);
+  err = await tryExec(sql('2026-12-workspace-team-rollback.sql'));
+  check('T.14 team rollback runs', !err && !(await one(`SELECT to_regclass('public.workspace_invitations') AS t`)).t && !!(await one(`SELECT to_regclass('public.workspaces') AS t`)).t, err && err.message);
+  check('T.14b … and removes the team billing columns and the publication entry', (await one(`SELECT count(*)::int AS n FROM information_schema.columns WHERE table_schema = 'public' AND column_name IN ('payer_user_id', 'actor_user_id') AND table_name IN ('credit_actions', 'credit_transactions')`)).n === 0 && (await one(`SELECT count(*)::int AS n FROM pg_publication_tables WHERE pubname = 'supabase_realtime'`)).n === 0);
+  err = await tryExec(sql('2026-12-workspace-team.sql'));
+  check('T.15 … and can be applied again', !err, err && err.message);
+  err = await tryExec(sql('2026-12-workspace-team-rollback.sql'));
 
   // ── Rollbacks ──
   console.log('\nRollbacks');

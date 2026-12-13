@@ -272,8 +272,10 @@ function seedLogin(user, id, extUser, token, exts) {
   // ── F. Members ──
   log('\nF. Members and permissions');
   {
-    let r = await call('POST', '/api/workspaces/' + wsA + '/members', TA, { email: C.email, role: 'editor' });
-    check('F.1 own business stays personal (no members)', r.status === 409 && r.body.code === 'DEFAULT_WORKSPACE', r.body);
+    // Since the team update (2026-12) an owner may also add people to their own
+    // business; here nobody is added there, so F.9 still proves isolation.
+    let r = await call('POST', '/api/workspaces/' + wsA + '/members', TB, { email: B.email, role: 'editor' });
+    check('F.1 a stranger cannot add themself to someone\u2019s own business', r.status === 404 && !rows('workspace_members').some((m) => m.user_id === B.id && m.workspace_id === wsA), r.body);
     r = await call('POST', '/api/workspaces/' + wsBakery + '/members', TA, { email: C.email, role: 'viewer' });
     check('F.2 a colleague is added to Bakery as viewer', r.status === 201, r.body);
     r = await call('POST', '/api/workspaces/' + wsBakery + '/members', TB, { email: B.email, role: 'editor' });

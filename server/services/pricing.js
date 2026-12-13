@@ -103,6 +103,20 @@ const PLANS = {
 };
 Object.keys(PLANS).forEach((id) => { PLANS[id].stripePriceId = STRIPE_PRICE_IDS[id]; });
 
+// ── Team seats: people per workspace, the owner included (2026-12) ──
+// THE place for these numbers. Mirrored in oriven-frontend/js/plans.js
+// (ORIVEN_PRICING.plans[].teamSeats, checked by tests/pricing.test.js); the
+// app shows what GET /api/workspaces/:id/members returns. Enforced in
+// services/workspaceInvites.js (invite, resend, accept) and
+// services/workspaces.js (direct add). Team members need no plan of their
+// own: the workspace's owner pays (services/creditManager.js).
+const TEAM_SEATS = { flex: 1, monthly: 10, quarterly: 10, semiannual: 10, annual: 10 };
+Object.keys(PLANS).forEach((id) => { PLANS[id].teamSeats = TEAM_SEATS[id]; });
+// Legacy monthly subscriptions keep what they had.
+const LEGACY_TEAM_SEATS = { starter: 1, creator: 1, professional: 10 };
+// Paid access without a recognisable plan (rare: an old manual grant).
+const DEFAULT_TEAM_SEATS = 10;
+
 // A Stripe Price ID: "price_" and Stripe's id characters. Placeholders,
 // product ids (prod_…) and anything else are refused.
 const STRIPE_PRICE_ID_RE = /^price_[A-Za-z0-9]{8,64}$/;
@@ -206,6 +220,17 @@ function hasAccess(profile, now) {
   if (!PAID_STATUSES.includes(profile.subscription_status || '') && !planIdFrom(profile.access_plan)) return false;
   return new Date(profile.access_expires_at).getTime() > (now || Date.now());
 }
+// Seats of a workspace whose (paying) owner has this profile. No active
+// access → 0 seats free for anyone new (existing members are never removed).
+function teamSeatsFor(profile, now) {
+  const p = profile || {};
+  const planId = planIdFrom(p.access_plan);
+  const legacy = LEGACY_PLANS.includes(p.access_plan) ? p.access_plan : LEGACY_PLANS.includes(p.subscription_status) ? p.subscription_status : null;
+  const planName = planId ? PLANS[planId].name : legacy ? legacy.charAt(0).toUpperCase() + legacy.slice(1) : null;
+  if (!hasAccess(p, now)) return { max: 0, active: false, planId: planId || legacy, planName };
+  const max = planId ? PLANS[planId].teamSeats : legacy ? LEGACY_TEAM_SEATS[legacy] : DEFAULT_TEAM_SEATS;
+  return { max, active: true, planId: planId || legacy, planName };
+}
 // Customer-facing labels: "€29" and "1 month" / "14 days".
 function priceLabel(plan) { return '€' + (Number.isInteger(plan.priceInclVat) ? plan.priceInclVat : plan.priceInclVat.toFixed(2)); }
 function periodLabel(plan) {
@@ -221,7 +246,7 @@ function publicPlans() {
     const p = PLANS[id];
     return {
       id, name: p.name, description: p.description, price: p.priceInclVat, priceExVat: p.priceInclVat, taxBehavior: 'exclusive', vatAddedAtCheckout: true, currency: CURRENCY,
-      months: p.months, days: p.days, credits: p.credits, instalments: p.instalments, creditsPerInstalment: creditsPerInstalment(p),
+      months: p.months, days: p.days, credits: p.credits, instalments: p.instalments, creditsPerInstalment: creditsPerInstalment(p), teamSeats: p.teamSeats,
     };
   });
 }
@@ -244,7 +269,7 @@ module.exports = {
   INTRO_OFFER, INTRO_PROMO_ENV, introPromotionCodeId,
   VAT_RATE, CURRENCY, AI_COST_SHARE, PLANNING_COST_PER_CREDIT_EUR,
   PLANS, PLAN_ORDER, FEATURE_COSTS, CHAT_LIMITS,
-  PAID_STATUSES, LEGACY_PLANS, LEGACY_ALLOWANCES, LEGACY_GRACE_DAYS,
+  PAID_STATUSES, LEGACY_PLANS, LEGACY_ALLOWANCES, LEGACY_GRACE_DAYS, TEAM_SEATS, LEGACY_TEAM_SEATS, DEFAULT_TEAM_SEATS, teamSeatsFor,
   STRIPE_PRICE_IDS, STRIPE_PRICE_ID_RE, STRIPE_MODE, PRICE_ENV, PRICE_ENV_ALIASES, priceEnvNameFor, stripeMode, priceIdsForMode, PricingConfigError, priceIdProblem, stripePriceIdFor, stripePriceStatus,
   planById, planIdFrom, priceInclVatCents, priceExVat, vatAmount, aiBudget, creditsPerInstalment, accessEnd, hasAccess, publicPlans, priceLabel, periodLabel,
 };

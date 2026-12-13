@@ -30,7 +30,7 @@ function boot({ port, env }) {
   // ── stateful Supabase ──
   const TABLES = {}, MISSING = {}, UNIQUE = { email_sends: [['user_id', 'dedupe_key']], email_suppressions: [['email_hash']], free_first_ad_claims: [['user_id']], weekly_reports: [['user_id', 'week_start', 'scope']], onboarding_sessions: [['workspace_id']], stripe_webhook_events: [['id']],
     // 2026-12 workspaces (docs/migrations/2026-12-workspaces*.sql, phase 1 + 2 applied)
-    workspace_members: [['workspace_id', 'user_id']], ad_connections: [['user_id', 'provider', 'external_user_id']], ad_accounts: [['connection_id', 'external_account_id']], workspace_ad_accounts: [['ad_account_id']] };
+    workspace_members: [['workspace_id', 'user_id']], ad_connections: [['user_id', 'provider', 'external_user_id']], ad_accounts: [['connection_id', 'external_account_id']], workspace_ad_accounts: [['ad_account_id']], workspace_invitations: [['token_hash']] };
   // Emulates the workspaces migration: rows without a workspace (seeded by a
   // test, or written like the old backend) belong to the owner's default
   // workspace (backfill + BEFORE INSERT trigger).

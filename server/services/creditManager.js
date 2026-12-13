@@ -78,10 +78,33 @@ const FEATURE_COSTS = pricing.FEATURE_COSTS;
 const PLAN_ALLOWANCES = Object.assign({}, pricing.LEGACY_ALLOWANCES);
 // Every paying customer gets the same functionality; these per-plan maps keep
 // the legacy keys for existing subscribers and give 'paid' the same values.
-const PLAN_TEAM_SEATS = { paid: 1, starter: 1, creator: 1, professional: 10 };
+// Team seats live in services/pricing.js (TEAM_SEATS, teamSeatsFor); kept here for old callers.
+const PLAN_TEAM_SEATS = Object.assign({ paid: pricing.DEFAULT_TEAM_SEATS }, pricing.LEGACY_TEAM_SEATS);
 // Monthly cap on the explicit "Analyze with AI" action (on top of its credit cost).
 const PLAN_INTELLIGENCE_LIMITS = { free: 0, paid: Infinity, starter: Infinity, creator: Infinity, professional: Infinity };
 const PLAN_AUTOPILOT_LIMITS = { free: 0, paid: Infinity, starter: Infinity, creator: Infinity, professional: Infinity };
+
+// Team billing needs the columns of docs/migrations/2026-12-workspace-team.sql
+// (credit_actions.payer_user_id, credit_transactions.actor_user_id /
+// workspace_id). Probed once; a missing column is re-probed after 5 minutes.
+let _teamCols = { ready: null, at: 0 };
+async function _teamBillingReady() {
+  if (_teamCols.ready === true) return true;
+  if (_teamCols.ready === false && Date.now() - _teamCols.at < 5 * 60 * 1000) return false;
+  try {
+    const a = await supabaseAdmin.from('credit_actions').select('payer_user_id').limit(1);
+    const b = await supabaseAdmin.from('credit_transactions').select('actor_user_id, workspace_id').limit(1);
+    _teamCols = { ready: !a.error && !b.error, at: Date.now() };
+  } catch (_) { _teamCols = { ready: false, at: Date.now() }; }
+  return _teamCols.ready;
+}
+function _resetTeamProbe() { _teamCols = { ready: null, at: 0 }; }
+class TeamBillingUnavailableError extends Error {
+  constructor() {
+    super('Working in this team workspace isn’t available yet. Please try again later.');
+    this.name = 'TeamBillingUnavailableError'; this.code = 'TEAM_BILLING_UNAVAILABLE'; this.status = 503;
+  }
+}
 
 class InsufficientCreditsError extends Error {
   constructor(cost, balance) {
@@ -118,17 +141,28 @@ async function reserveCredits(user, featureKey, opts) {
   const requestId = crypto.randomUUID();
 
   if (!charge) {
-    return { requestId, cost, charged: false, userId: user && user.id, featureKey };
+    return { requestId, cost, charged: false, userId: user && user.id, actorId: user && user.id, featureKey };
   }
   if (!user || !user.id) {
     throw new Error('[creditManager] reserveCredits requires an authenticated user when charge=true');
   }
 
+  // Who pays (2026-12 teams): the creator of the workspace this request works
+  // in — the user themself in their own workspaces, the workspace's owner
+  // when a team member works in someone else's (services/workspaceContext.js).
+  const WSC = require('./workspaceContext');
+  const ctx = WSC.current();
+  const payerId = await WSC.payerFor(user.id);
+  const workspaceId = ctx && ctx.userId === user.id ? (ctx.workspaceId || null) : null;
+  // Charging someone else is only safe once a refund can find its way back
+  // to the payer (credit_actions.payer_user_id, migration 2026-12-workspace-team).
+  if (payerId !== user.id && !(await _teamBillingReady())) throw new TeamBillingUnavailableError();
+
   // One atomic conditional update in Postgres: never below zero, never
   // twice for concurrent requests, and never without active access
   // (spend_credits, docs/migrations/2026-10-access-purchases.sql).
   const { data, error } = await supabaseAdmin.rpc('spend_credits', {
-    p_user_id: user.id,
+    p_user_id: payerId,
     p_amount: cost,
   });
   if (error) throw error;
@@ -136,7 +170,8 @@ async function reserveCredits(user, featureKey, opts) {
   if (!row || !row.ok) {
     throw new InsufficientCreditsError(cost, row && row.balance);
   }
-  const reservation = { requestId, cost, charged: true, userId: user.id, featureKey };
+  // userId = the paying account (refunds go back there); actorId = who did it.
+  const reservation = { requestId, cost, charged: true, userId: payerId, actorId: user.id, workspaceId, featureKey };
   // Ties the charge to the current request's paid action so ANY failure of
   // that request refunds it exactly once (services/paidActions.js). No-op
   // outside a request (background jobs keep their own refund handling).
@@ -195,7 +230,7 @@ async function finalizeCreditLog(reservation, featureKey, info) {
     if (info.tokensIn == null && used.tokensIn != null) info = Object.assign({}, info, { tokensIn: used.tokensIn });
     if (info.tokensOut == null && used.tokensOut != null) info = Object.assign({}, info, { tokensOut: used.tokensOut });
   }
-  const { error } = await supabaseAdmin.from('credit_transactions').insert({
+  const row = {
     user_id:       reservation.userId,
     feature_key:   featureKey,
     route:         info.route || null,
@@ -208,7 +243,14 @@ async function finalizeCreditLog(reservation, featureKey, info) {
     success:       !!info.success,
     error_message: info.error || null,
     request_id:    reservation.requestId,
-  });
+  };
+  // Who did it and where, when someone other than the payer acted (team).
+  const team = reservation.actorId && reservation.actorId !== reservation.userId;
+  if ((team || reservation.workspaceId) && await _teamBillingReady()) {
+    row.actor_user_id = reservation.actorId || null;
+    row.workspace_id = reservation.workspaceId || null;
+  }
+  const { error } = await supabaseAdmin.from('credit_transactions').insert(row);
   if (error) console.warn('[creditManager] Failed to log transaction:', error.message);
 }
 
@@ -613,6 +655,9 @@ module.exports = {
   PLAN_AUTOPILOT_LIMITS,
   PLAN_INTELLIGENCE_LIMITS,
   InsufficientCreditsError,
+  TeamBillingUnavailableError,
+  _teamBillingReady,
+  _resetTeamProbe,
   AutopilotLimitExceededError,
   IntelligenceLimitExceededError,
   reserveCredits,

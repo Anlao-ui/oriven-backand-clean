@@ -337,6 +337,28 @@ const TEMPLATES = {
   // insights; a metric that isn't reported reads "Not reported", never 0.
   weekly_report(d, ctx) { return weeklyReport(d, ctx); },
 
+  // Workspace invitation (service — someone invited this address to work
+  // with them). The accept link carries a one-time token; it expires.
+  workspace_invite(d, ctx) {
+    const who = d.inviterName ? esc(d.inviterName) : 'Someone';
+    const ws = esc(d.workspaceName || 'a workspace');
+    const ROLE = { owner: 'Owner — full control, including the team', editor: 'Editor — can work in the workspace', viewer: 'Viewer — can look, not change' };
+    const role = ROLE[d.role] || ROLE.editor;
+    const until = d.expiresAt ? new Date(d.expiresAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Amsterdam' }) : null;
+    const body =
+      p(`${who} invited you to the workspace <strong style="color:${C.ink}">${ws}</strong> on CAMO.`) +
+      panel('Your role', checks([esc(role)])) +
+      button('Accept invitation', d.acceptUrl) +
+      small(`No CAMO account yet? Sign up for free with this email address, then accept. You don’t need a plan of your own: the workspace’s owner pays. ${until ? 'The invitation works until ' + esc(until) + '.' : ''}`) +
+      small(`If the button doesn’t work, paste this address into your browser:<br><a href="${esc(d.acceptUrl)}" style="color:${C.muted};word-break:break-all">${esc(d.acceptUrl)}</a>`) +
+      small('Not expecting this? You can ignore this email; nothing happens unless you accept.');
+    const plainWho = d.inviterName || 'Someone';
+    return make({ category: 'service', subject: `${plainWho} invited you to ${d.workspaceName || 'a workspace'} on CAMO`.slice(0, 120), eyebrow: 'Workspace invitation',
+      heading: 'You’re invited', preheader: `Join ${d.workspaceName || 'the workspace'} on CAMO as ${d.role || 'editor'}.`, body, ctx,
+      why: 'You’re receiving this because someone invited this address to a CAMO workspace.',
+      text: `${plainWho} invited you to the workspace ${d.workspaceName || ''} on CAMO.\n\nYour role: ${role}\n\nAccept the invitation: ${d.acceptUrl}\n\nNo CAMO account yet? Sign up for free with this email address, then accept. You don’t need a plan of your own: the workspace’s owner pays.${until ? '\nThe invitation works until ' + until + '.' : ''}\nNot expecting this? Ignore this email.` });
+  },
+
   // Priority Support: the team replied (service). The reply itself stays in
   // the app — the email only says there is one.
   support_reply(d, ctx) {

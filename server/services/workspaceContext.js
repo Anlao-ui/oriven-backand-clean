@@ -48,7 +48,32 @@ function run(ctx, fn) { return als.run(Object.assign({ targets: {} }, ctx || {})
 function system(fn) { return als.run(null, fn); }
 
 let _defaultFor = null; // async (userId) => workspaceId   (set by init)
-function init({ defaultWorkspaceFor }) { _defaultFor = defaultWorkspaceFor; }
+let _ownerOf = null;    // async (workspaceId) => owner (creator) user id
+function init({ defaultWorkspaceFor, ownerOf }) { _defaultFor = defaultWorkspaceFor; if (ownerOf) _ownerOf = ownerOf; }
+
+// ── Who pays (2026-12 teams) ──────────────────────────────────────────
+// The creator of a workspace (workspaces.owner_user_id) pays for everything
+// done in it: credits, plan access, plan limits. A team member who works in
+// someone else's workspace uses that owner's balance and plan; in their own
+// workspaces they pay themselves. One balance per paying account, shared by
+// all of that account's workspaces (no per-workspace balances).
+// Only for the actor of the current context: a call about another account
+// (e.g. a job handling several accounts) keeps that account as the payer.
+class PayerUnknownError extends Error {
+  constructor() { super('The paying account of this workspace could not be determined.'); this.code = 'PAYER_UNKNOWN'; this.status = 503; }
+}
+async function payerFor(userId) {
+  const ctx = current();
+  if (!userId || !ctx || !ctx.workspaceId || ctx.userId !== userId) return userId;
+  if (ctx.payerUserId) return ctx.payerUserId;
+  if (!_ownerOf) return userId;
+  let owner = null;
+  try { owner = await _ownerOf(ctx.workspaceId); } catch (_) { owner = null; }
+  // Never guess: charging the wrong account is worse than refusing.
+  if (!owner) throw new PayerUnknownError();
+  ctx.payerUserId = owner;
+  return owner;
+}
 
 class WorkspaceScopeError extends Error {
   constructor(msg) { super(msg); this.code = 'WORKSPACE_REQUIRED'; this.status = 400; }
@@ -134,4 +159,4 @@ function scopedClient(raw) {
   });
 }
 
-module.exports = { als, current, run, system, init, scopedClient, SCOPED, WS_KEYED, WorkspaceScopeError };
+module.exports = { als, current, run, system, init, payerFor, PayerUnknownError, scopedClient, SCOPED, WS_KEYED, WorkspaceScopeError };

@@ -249,7 +249,13 @@ function attachReservation(reservation) {
   p.reservations.push(reservation);
   if (p.dbRow && _dbUsable()) {
     const total = p.reservations.reduce((n, r) => n + (r.charged ? r.cost : 0), 0);
-    _db.from('credit_actions').update({ charged: true, credits_cost: total, feature_key: reservation.featureKey || null, updated_at: new Date().toISOString() })
+    const upd = { charged: true, credits_cost: total, feature_key: reservation.featureKey || null, updated_at: new Date().toISOString() };
+    // Team work (2026-12): the charge went to the workspace's paying owner, not
+    // to the member who claimed the action — a later refund (sweep) must go
+    // back to that payer. reserveCredits only charges someone else once this
+    // column exists (migration 2026-12-workspace-team).
+    if (reservation.actorId && reservation.userId !== reservation.actorId) upd.payer_user_id = reservation.userId;
+    _db.from('credit_actions').update(upd)
       .eq('id', p.actionId).then(({ error }) => { if (error) _noteDbError(error, 'charge update'); }, () => {});
   }
 }
@@ -424,7 +430,8 @@ async function _settleRow(row, outcome, reason) {
   const claimRefund = await _dbSetStatus(p, [row.status], 'refunding', { error: reason });
   if (!claimRefund.updated) return { settled: false };
   if (!row.charged || !(row.credits_cost > 0)) { await _dbSetStatus(p, ['refunding'], 'failed'); return { settled: true, refunded: false }; }
-  const reservation = { userId: row.user_id, cost: row.credits_cost, charged: true, requestId: row.id, featureKey: row.feature_key || 'credits' };
+  // Refund to whoever was charged: the workspace's paying owner for team work.
+  const reservation = { userId: row.payer_user_id || row.user_id, cost: row.credits_cost, charged: true, requestId: row.id, featureKey: row.feature_key || 'credits' };
   const r = await _refundReservations([reservation], row.route, reason);
   await _dbSetStatus(p, ['refunding'], r.failedAny ? 'refund_failed' : 'refunded');
   return { settled: true, refunded: r.refundedAny };

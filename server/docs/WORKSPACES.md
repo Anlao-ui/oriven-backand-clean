@@ -60,6 +60,91 @@
 - `js/auth.js` reads and writes the brand identity through `/api/brand-core`, no longer through the `brand_cores` table.
 - Switching reloads the app, so nothing in memory carries over.
 
+## Team, invitations and chat (2026-12, second pass; not released)
+
+What changed:
+- **Rights:**
+  - an owner of a workspace (the creator, or a member with role `owner`) renames it, invites people, changes roles and removes members;
+  - an editor works in it but can't manage people;
+  - a viewer reads only (the `/api` gate blocks every write except `/workspaces/*`, `/accounts/selection` and `/invitations/*`, where the service checks rights itself);
+  - nobody changes their own role, and the creator's role can't be changed and the creator can't be removed;
+  - owners may now add people to their own business (the earlier `DEFAULT_WORKSPACE` refusal is gone).
+- **Invitations** (`services/workspaceInvites.js`):
+  - flow: email + role → a 32-byte random token (only its sha256 is stored) → valid 7 days → one pending invitation per workspace and email;
+  - re-send makes a new token (60 s cooldown);
+  - revoke;
+  - accept needs a signed-in account with the invited email (and not `email_verified = false`), and the role always comes from the invitation;
+  - email goes out through Resend (`EMAIL_MODE`, `RESEND_API_KEY`, `EMAIL_FROM`), else SMTP (`SMTP_USER`/`SMTP_PASS`), else it is not sent and the owner gets the link to share. The API says which (`emailSent`, `delivery`);
+  - template: `workspace_invite`.
+- **Chat:** `GET/POST /api/workspaces/:id/messages` (`?after=<iso>` for only newer ones), members only (viewers may write), 2,000 characters. Messages are written only by the server.
+  - **Realtime:** the page subscribes with Supabase Realtime (`postgres_changes`, INSERT on `workspace_messages`, `workspace_id=eq.<id>`) and fetches new messages through the API on each event. There is no polling.
+  - Realtime applies RLS per subscriber: policy `workspace_messages_member_read` uses `camo_is_workspace_member()` (member of a non-archived workspace). A removed member stops receiving at once.
+  - The status shows Connecting / Live / Connection lost (reconnects with backoff 2 s → 30 s, then fetches what was missed).
+- **Endpoints:**
+  - `GET/POST /api/workspaces/:id/invitations`;
+  - `POST /api/workspaces/:id/invitations/:inviteId/resend`;
+  - `DELETE /api/workspaces/:id/invitations/:inviteId`;
+  - `GET /api/invitations/:token` (preview; auth optional);
+  - `POST /api/invitations/accept`;
+  - `GET/POST /api/workspaces/:id/messages`.
+- **Frontend:**
+  - the switcher is gone; a Workspace item in the sidebar opens the Workspace page (Workspaces / Team / Chat);
+  - Ad Platforms shows five tiles, and a tile opens that platform (its card plus logins and accounts);
+  - Settings opens from the profile row;
+  - `?invite=<token>` is captured before sign-in and offered after it.
+
+### Team billing: the workspace's owner pays
+
+- **Payer:** the payer of everything done in a workspace is its creator (`workspaces.owner_user_id`). `workspaceContext.payerFor(userId)` resolves it from the request's workspace; outside a workspace, or for background work on the account itself, the payer is the account itself.
+- **One balance:** `creditManager.reserveCredits` calls `spend_credits` (atomic, never below zero) on the payer's `profiles.credits_balance`.
+  - The owner has one balance for all of their workspaces. There are no per-workspace balances.
+  - The ledger row (`credit_transactions`) is the payer's, with `actor_user_id` (who did it) and `workspace_id`.
+  - Refunds, both in-request and by the `paidActions` sweep, go to `credit_actions.payer_user_id`, else `user_id`.
+- **Access:** the paid-feature gate (`_accessGate`) checks the payer's plan.
+  - A member without a plan of their own may work in a workspace whose owner has an active plan (`OWNER_ACCESS_REQUIRED` when the owner's plan ended).
+  - The member can't work in their own workspaces, and can't create workspaces (`OWN_PLAN_REQUIRED`).
+  - Entry routing (`/api/entitlement`, `/api/onboarding/state`) answers `route: app, via: team, teams: […]` for such a member; the frontend then opens the first team workspace.
+- **Limits:** plan limits (intelligence caps, campaigns counter, automations limits) are the payer's. Viewers can't spend (read-only gate).
+- **Billing:** subscription, checkout and billing routes always act on the signed-in account itself. A member never sees or changes the owner's billing. `/api/credits/status` in a team workspace gives only the balance, the plan id, `shared: true` and the owner's first name.
+- **Safety net:** without the migration's columns, team charging is refused with 503 `TEAM_BILLING_UNAVAILABLE`, so a refund can never go to the wrong account. Work in one's own workspace is unaffected.
+- **Team seats** (people per workspace, the owner included): Flex 1; Monthly, Quarterly, Semi-Annual and Annual 10; legacy Starter/Creator 1, Professional 10.
+  - **One place:** `services/pricing.js` `TEAM_SEATS` and `teamSeatsFor(profile)`, by the plan of the workspace's paying owner. `js/plans.js` mirrors the numbers, and `tests/pricing.test.js` fails when they differ.
+  - **What takes a seat:** a member, or an open (unexpired) invitation.
+  - **Enforced on the server:**
+    - invite;
+    - re-send of an expired invitation;
+    - accept (members + 1 ≤ limit, checked again after joining, so two accepts at once can't both get in);
+    - direct add.
+
+    Invitations sent at the same moment are recounted after insert; one past the limit is withdrawn before any email goes out.
+  - **Plan ended or lower limit:** nobody is removed; new people are refused (409 `TEAM_LIMIT_REACHED` with `seats`) until it fits again.
+  - **Display:** `GET /api/workspaces/:id/members` returns `seats {max, members, pending, used, available, active, planId, planName}`; the Team tab shows "4 of 10 seats used".
+  - **Tested:** `tests/workspace-seats.test.js` (41 checks).
+- **Tested:** `tests/workspace-billing.test.js` (30 checks).
+
+**Deploy order:**
+1. SQL `docs/migrations/2026-12-workspace-team.sql`. It is additive:
+   - two new tables, invitations and chat (RLS on);
+   - team billing columns `credit_actions.payer_user_id`, `credit_transactions.actor_user_id` and `workspace_id`;
+   - members' read policy on chat;
+   - chat in the `supabase_realtime` publication.
+
+   Without it the backend answers 503 `TEAM_UNAVAILABLE` on the team endpoints and `TEAM_BILLING_UNAVAILABLE` on team charges.
+2. Backend.
+3. Frontend.
+
+**Rollback:**
+1. Old frontend.
+2. Old backend.
+3. `2026-12-workspace-team-rollback.sql`. It drops both tables, invitations and chat messages included, and the team billing columns (the payer/actor history is lost; balances are untouched). Run it before any phase-1/phase-2 rollback.
+
+Tested only locally:
+- the mock suites `tests/workspace-team.test.js` and `tests/workspace-billing.test.js`;
+- PGlite (`tests/workspaces-migration.test.js` section T);
+- the fenced browser suite `tests/workspaces.test.js` in the frontend.
+
+Real email delivery and a live Realtime connection have not been tested.
+
 ## Deploy order (production)
 
 1. **SQL phase 1:** `docs/migrations/2026-12-workspaces.sql`.
@@ -99,6 +184,6 @@ Frontend (`tests/workspaces.test.js`, fenced browser, 28 checks): switcher, head
   - Meta and Google identify a login by the platform user (Meta user id, Google email).
   - TikTok, Pinterest and Snapchat give no stable user id in the flows used here: a login is recognised by the ad accounts it reaches. Reconnecting a login that now reaches entirely different accounts creates a new connection instead of updating the old one.
 - **Choosing a different login is the platform's job.** The platform's own sign-in decides which login is used. To add a different login, the user must switch or sign out on the platform first (the Accounts page says so).
-- **Members need an existing account.** Members are added by the email of an existing CAMO account. There are no invitations by email yet.
-- **Credits are per user.** Billing is per user: no per-client budgets or invoices.
+- **Invitees need a verified email.** New people sign up for free with the invited email. Accepting requires a verified email, so a broken verification email blocks them.
+- **Credits are the owner's.** Billing is per paying account: there are no per-client budgets or invoices. Membership is cached for 30 s per server instance: on another instance a removed member can keep access for up to 30 s.
 - **Unscoped tables.** Tables not in `workspaceContext.SCOPED` (for example `events`, `credit_*`, `profiles`, `integrations`) are account-level by design.

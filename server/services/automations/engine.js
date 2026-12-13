@@ -518,9 +518,20 @@ function createEngine(deps) {
     for (const userId of Object.keys(byUser)) {
       summary.users++;
       try {
-        const plan = await deps.planOf(userId);
-        const lim = forPlan(plan);
-        if (!lim.evalMinutes) continue; // plan without Automations
+        // Each workspace's rules run in that workspace (its data, its accounts)
+        // and on the plan of the account that pays for it — the workspace's
+        // owner, also when a team member made the rule (2026-12 teams).
+        const byWs = {};
+        byUser[userId].forEach((r) => { const w = r.workspaceId || ''; (byWs[w] = byWs[w] || []).push(r); });
+        const allowed = [];
+        let lim = null;
+        for (const w of Object.keys(byWs)) {
+          const l = forPlan(await inWorkspace({ user_id: userId, workspace_id: w || null }, () => deps.planOf(userId)));
+          if (!l.evalMinutes) continue; // that workspace's plan has no Automations
+          allowed.push(w);
+          if (!lim || l.evalMinutes < lim.evalMinutes) lim = l;
+        }
+        if (!lim) continue; // no workspace with Automations
         const settings = await getSettings(userId);
         if (settings.paused_all) continue;
         if (settings.rules_eval_at && now - new Date(settings.rules_eval_at).getTime() < lim.evalMinutes * 60e3 && !(opts && opts.force)) continue;
@@ -530,10 +541,7 @@ function createEngine(deps) {
         const { data: leased } = await db.from('automation_settings').update({ eval_lease_until: isoNow(now + 10 * 60e3), eval_lease_by: worker })
           .eq('user_id', userId).or(`eval_lease_until.is.null,eval_lease_until.lt.${leaseIso}`).select('user_id');
         if (!leased || !leased.length) continue;
-        // Each workspace's rules run in that workspace (its data, its accounts).
-        const byWs = {};
-        byUser[userId].forEach((r) => { const w = r.workspaceId || ''; (byWs[w] = byWs[w] || []).push(r); });
-        for (const w of Object.keys(byWs)) {
+        for (const w of allowed) {
           await inWorkspace({ user_id: userId, workspace_id: w || null }, () => evaluateUser(userId, byWs[w], now));
         }
         summary.evaluated++;

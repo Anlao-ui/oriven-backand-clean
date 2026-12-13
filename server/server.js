@@ -154,7 +154,11 @@ const workspaces = require('./services/workspaces');
 const adConnections = require('./services/adConnections');
 workspaces.init({ db: supabaseRaw });
 adConnections.init({ db: supabaseRaw, workspaces });
-WSC.init({ defaultWorkspaceFor: (uid) => workspaces.defaultFor(uid) });
+// Workspace invitations + team chat. deliver() is set up below, after the
+// email helpers exist (_deliverWorkspaceInvite).
+const workspaceInvites = require('./services/workspaceInvites');
+workspaceInvites.init({ db: supabaseRaw, workspaces, deliver: (m) => _deliverWorkspaceInvite(m) });
+WSC.init({ defaultWorkspaceFor: (uid) => workspaces.defaultFor(uid), ownerOf: (wsId) => workspaces.ownerOf(wsId) });
 const supabaseAdmin = WSC.scopedClient(supabaseRaw);
 // Credit Manager shares this exact client -- one Supabase connection for
 // the whole app, and no risk of it racing dotenv at import time (see
@@ -370,6 +374,31 @@ const _GATE_OPEN = [/^\/onboarding\//, /^\/events$/, /^\/t$/, /^\/signup$/, /^\/
   // preferences and unsubscribe; admin routes check admins themselves
   /^\/email\//, /^\/verify-email$/, /^\/resend-verification$/, /^\/admin\//];
 const _gateClear = new Map(); // userId -> time until which "no plan required" is trusted
+// Team members (2026-12): an account without a plan of its own may work in a
+// workspace someone else owns and pays for — while that owner's access is
+// active. The workspace is the one the request names (X-Workspace-Id); the
+// membership is checked by workspaces.resolve (the server's own record).
+// Workspace and invitation routes stay open, so a new member can see and
+// accept an invitation and pick the team workspace.
+const _GATE_OPEN_TEAM = [/^\/workspaces(\/|$)/, /^\/invitations(\/|$)/];
+async function _teamCovers(user, req) {
+  const wanted = req.headers['x-workspace-id'];
+  if (!wanted || _WS_ACCOUNT_LEVEL(req.method, req.path)) return false;
+  const ws = await workspaces.resolve(user.id, String(wanted));
+  if (!ws || !ws.ownerUserId || ws.ownerUserId === user.id) return false;
+  return !!(await _ownerAccessActive(ws.ownerUserId));
+}
+// Whether an account's own paid access is active (cached like the gate).
+const _ownerActive = new Map(); // userId -> { until, active }
+async function _ownerAccessActive(userId) {
+  const hit = _ownerActive.get(userId);
+  if (hit && hit.until > Date.now()) return hit.active;
+  const a = await _loadAccess(userId);
+  let until = Date.now() + 60e3;
+  if (a.active && a.expiresAt) until = Math.min(until, new Date(a.expiresAt).getTime());
+  _ownerActive.set(userId, { until, active: !!a.active }); if (_ownerActive.size > 50000) _ownerActive.clear();
+  return !!a.active;
+}
 // The account's entitlement (services/entitlement.js) from its profile row.
 async function _entitlementFor(user) {
   const { data, error } = await supabaseAdmin.from('profiles').select('created_at, onboarding_completed, subscription_status, access_expires_at, access_plan').eq('id', user.id).maybeSingle();
@@ -397,7 +426,8 @@ app.use('/api', async (req, res, next) => {
   if (!req.headers.authorization || _GATE_OPEN.some((r) => r.test(req.path))) return next();
   try {
     const user = await getUserFromToken(req);
-    const ent = user ? await _planRequired(user) : null;
+    let ent = user ? await _planRequired(user) : null;
+    if (ent && (_GATE_OPEN_TEAM.some((r) => r.test(req.path)) || await _teamCovers(user, req))) ent = null;
     if (ent) {
       const expired = ent.state === 'expired';
       return res.status(403).json({ error: expired ? 'Your CAMO access has ended. Choose a plan to continue.' : 'Finish setting up your account to continue.', code: 'ONBOARDING_REQUIRED', reason: expired ? 'ACCESS_EXPIRED' : 'NO_PLAN', route: ent.route });
@@ -597,7 +627,7 @@ app.use(express.urlencoded({ limit: '20mb', extended: true }));
 const _WS_ACCOUNT_LEVEL = (method, p) =>
   (/^\/onboarding\//.test(p) && !(/^\/onboarding\/(progress|recovery)$/.test(p) || (p === '/onboarding/plan' && method === 'GET') || p === '/onboarding/plan/regenerate'))
   || /^\/agent$/.test(p);
-const _WS_VIEWER_WRITES = [/^\/workspaces(\/|$)/, /^\/account\//, /^\/profile(\/|$)/, /^\/billing\//, /^\/checkout/, /^\/support/, /^\/preferences$/, /^\/email\//, /^\/t$/, /^\/analytics\/event/];
+const _WS_VIEWER_WRITES = [/^\/workspaces(\/|$)/, /^\/invitations(\/|$)/, /^\/account\//, /^\/profile(\/|$)/, /^\/billing\//, /^\/checkout/, /^\/support/, /^\/preferences$/, /^\/email\//, /^\/t$/, /^\/analytics\/event/];
 app.use('/api', async (req, res, next) => {
   if (!req.headers.authorization) return next();
   let user = null;
@@ -616,7 +646,7 @@ app.use('/api', async (req, res, next) => {
   }
   user._ws = ws;
   res.set('X-Workspace-Id', ws.id);
-  WSC.run({ userId: user.id, workspaceId: ws.id, role: ws.role, isDefault: ws.isDefault, ownerUserId: ws.ownerUserId }, () => next());
+  WSC.run({ userId: user.id, workspaceId: ws.id, role: ws.role, isDefault: ws.isDefault, ownerUserId: ws.ownerUserId, payerUserId: ws.ownerUserId || user.id }, () => next());
 });
 
 // ── Which ad account a platform request uses (2026-12) ────────────────
@@ -1108,7 +1138,13 @@ async function _accessGate(req, res, next, where, feature) {
   const user = await _requireSignedIn(req, res);
   if (!user) return;
   try {
-    const a = await _loadAccess(user.id);
+    // The workspace's paying owner (the user themself in their own workspaces).
+    const payerId = await WSC.payerFor(user.id);
+    if (payerId !== user.id && !(await creditManager._teamBillingReady())) {
+      return res.status(503).json({ error: 'Working in this team workspace isn’t available yet. Please try again later.', code: 'TEAM_BILLING_UNAVAILABLE' });
+    }
+    const a = await _loadAccess(payerId);
+    if (!a.active && payerId !== user.id) return res.status(403).json({ error: 'The plan of this workspace’s owner isn’t active, so this workspace can’t use paid features right now.', code: 'OWNER_ACCESS_REQUIRED', accessExpiresAt: a.expiresAt });
     if (!a.active) return res.status(403).json(Object.assign({}, ACCESS_REQUIRED, feature ? { feature, plan: 'paid' } : {}, { accessExpiresAt: a.expiresAt }));
     req.user = user;
     req.subscriptionStatus = a.status;
@@ -2071,7 +2107,7 @@ Rules:
   // single point every success path above returns through and every
   // failure path (prompt missing, AIML error, JSON parse failure,
   // insufficient credits) returns before reaching.
-  if (req.user) creditManager.incrementCampaignsGenerated(req.user.id).catch(() => {});
+  if (req.user) WSC.payerFor(req.user.id).then((pid) => creditManager.incrementCampaignsGenerated(pid)).catch(() => {});
   res.json({ variations: variationsWithImages });
 });
 
@@ -2962,8 +2998,15 @@ app.get('/api/credits/status', async (req, res) => {
   const user = await getUserFromToken(req);
   if (!user) return res.status(401).json({ error: 'Authentication required', code: 'AUTH_REQUIRED' });
   try {
-    const status = await creditManager.getCreditStatus(user.id);
-    res.json(status);
+    // In someone else's workspace a team member spends the owner's balance:
+    // show that balance (read-only) and whose it is — never the owner's
+    // billing details. Everywhere else: the account's own status, unchanged.
+    const payerId = await WSC.payerFor(user.id);
+    if (payerId === user.id) return res.json(await creditManager.getCreditStatus(user.id));
+    const owner = await creditManager.getCreditStatus(payerId);
+    let ownerName = null;
+    try { const { data: op } = await supabaseAdmin.from('profiles').select('first_name').eq('id', payerId).maybeSingle(); ownerName = (op && op.first_name) || null; } catch (_) {}
+    res.json({ balance: owner.balance, plan: owner.plan, shared: true, payer: { self: false, name: ownerName } });
   } catch (err) {
     console.error('[CreditsStatus] Error:', err.message);
     res.status(500).json({ error: 'Failed to fetch credit status' });
@@ -7778,7 +7821,8 @@ const _automations = require('./routes/automationRoutes')(app, {
   backgroundJobs: () => BACKGROUND_JOBS_ENABLED,
   // Time-based: an account whose access period ended is 'free' here, so its
   // rules and schedules stop (services/pricing.js hasAccess).
-  planOf: async (userId) => { const { data } = await supabaseAdmin.from('profiles').select('subscription_status, access_expires_at, access_plan').eq('id', userId).maybeSingle(); return pricing.hasAccess(data) ? data.subscription_status : 'free'; },
+  // Inside a rule's workspace: the plan of that workspace's paying owner.
+  planOf: async (userId) => { const { data } = await supabaseAdmin.from('profiles').select('subscription_status, access_expires_at, access_plan').eq('id', await WSC.payerFor(userId)).maybeSingle(); return pricing.hasAccess(data) ? data.subscription_status : 'free'; },
   log: (m) => console.warn(m),
   // Switching a Meta / TikTok / Pinterest campaign on goes through the same
   // activation as Launch (services/campaignActivation.js).
@@ -10962,9 +11006,11 @@ app.post('/api/meta/analyze', async (req, res) => {
     // Plan-based monthly Intelligence analysis cap -- separate from the
     // ai_analysis credit charge below, server-authoritative (checked here,
     // before any AI call, not just displayed in the frontend).
-    const { data: _intelProfile } = await supabaseAdmin.from('profiles').select('subscription_status, credits_cycle_end').eq('id', user.id).maybeSingle();
+    // The paying account's plan and counter (the workspace owner for team work).
+    const _intelPayer = await WSC.payerFor(user.id);
+    const { data: _intelProfile } = await supabaseAdmin.from('profiles').select('subscription_status, credits_cycle_end').eq('id', _intelPayer).maybeSingle();
     const _intelPlan = (_intelProfile && _intelProfile.subscription_status) || 'free';
-    await creditManager.checkAndIncrementIntelligenceUsage(user.id, _intelPlan, _intelProfile && _intelProfile.credits_cycle_end);
+    await creditManager.checkAndIncrementIntelligenceUsage(_intelPayer, _intelPlan, _intelProfile && _intelProfile.credits_cycle_end);
     // Free's Intelligence use is already gated by the 1/day check above --
     // it cannot ALSO be charged the normal 25-credit ai_analysis cost,
     // which alone exceeds Free's entire 20-credit/day balance (same reason
@@ -14535,9 +14581,11 @@ app.post('/api/ads/analyze', async (req, res) => {
     // Plan-based monthly Intelligence analysis cap -- see /api/meta/analyze
     // for the identical pattern; server-authoritative, checked before any
     // AI call runs, not merely displayed in the frontend.
-    const { data: _intelProfile } = await supabaseAdmin.from('profiles').select('subscription_status, credits_cycle_end').eq('id', user.id).maybeSingle();
+    // The paying account's plan and counter (the workspace owner for team work).
+    const _intelPayer = await WSC.payerFor(user.id);
+    const { data: _intelProfile } = await supabaseAdmin.from('profiles').select('subscription_status, credits_cycle_end').eq('id', _intelPayer).maybeSingle();
     const _intelPlan = (_intelProfile && _intelProfile.subscription_status) || 'free';
-    await creditManager.checkAndIncrementIntelligenceUsage(user.id, _intelPlan, _intelProfile && _intelProfile.credits_cycle_end);
+    await creditManager.checkAndIncrementIntelligenceUsage(_intelPayer, _intelPlan, _intelProfile && _intelProfile.credits_cycle_end);
     // Free's Intelligence use is already gated by the 1/day check above --
     // see the matching comment in /api/meta/analyze for why it must not
     // also be charged the 25-credit ai_analysis cost (more than Free's
@@ -15686,7 +15734,7 @@ app.delete('/api/brand-core', async (req, res) => {
 // ── Workspaces (2026-12) ──────────────────────────────────────────────
 function _wsError(res, err, where) {
   if (err instanceof workspaces.WorkspaceError || err instanceof adConnections.AccountError) {
-    return res.status(err.status).json({ error: err.message, code: err.code, accounts: err.accounts || undefined });
+    return res.status(err.status).json({ error: err.message, code: err.code, accounts: err.accounts || undefined, seats: err.seats || undefined });
   }
   console.error('[workspaces/' + where + ']', err && (err.code || err.message));
   return res.status(500).json({ error: 'Something went wrong. Nothing was changed — please try again.' });
@@ -15704,6 +15752,11 @@ app.get('/api/workspaces', async (req, res) => {
 });
 app.post('/api/workspaces', async (req, res) => {
   const user = await _wsUser(req, res); if (!user) return;
+  // Workspaces you create are paid for by you: a team member without a plan
+  // of their own works in the workspaces they were invited to.
+  try {
+    if (!(await _ownerAccessActive(user.id))) return res.status(403).json({ error: 'A workspace of your own needs your own CAMO plan. You can keep working in the workspaces you were invited to.', code: 'OWN_PLAN_REQUIRED' });
+  } catch (err) { return _wsError(res, err, 'create'); }
   try { res.status(201).json({ workspace: await workspaces.create(user.id, req.body || {}) }); }
   catch (err) { _wsError(res, err, 'create'); }
 });
@@ -15719,7 +15772,12 @@ app.delete('/api/workspaces/:id', async (req, res) => {
 });
 app.get('/api/workspaces/:id/members', async (req, res) => {
   const user = await _wsUser(req, res); if (!user) return;
-  try { res.json({ members: await workspaces.members(user.id, req.params.id) }); }
+  try {
+    const list = await workspaces.members(user.id, req.params.id); // checks membership
+    let seats = null;
+    try { seats = workspaces.publicSeats(await workspaces.seats(req.params.id)); } catch (e) { console.warn('[workspaces/seats]', e.code || e.message); }
+    res.json({ members: list, seats });
+  }
   catch (err) { _wsError(res, err, 'members'); }
 });
 app.post('/api/workspaces/:id/members', async (req, res) => {
@@ -15736,6 +15794,81 @@ app.delete('/api/workspaces/:id/members/:userId', async (req, res) => {
   const user = await _wsUser(req, res); if (!user) return;
   try { res.json(await workspaces.removeMember(user.id, req.params.id, req.params.userId)); }
   catch (err) { _wsError(res, err, 'member-remove'); }
+});
+
+// ── Workspace invitations + team chat (2026-12) ───────────────────────
+// Owners invite by email (services/workspaceInvites.js checks every right).
+// The accept link: <frontend>/app?invite=<token>.
+function _inviteUrl(token) { return `${String(FRONTEND_URL).replace(/\/+$/, '')}/app?invite=${encodeURIComponent(token)}`; }
+// Resend when it can deliver to the address (EMAIL_MODE + RESEND_API_KEY +
+// EMAIL_FROM), else / on failure the SMTP path (SMTP_USER + SMTP_PASS), else
+// nothing — the caller reports that honestly. Never throws.
+async function _deliverWorkspaceInvite({ to, inviterName, workspaceName, role, token, expiresAt, inviteId, sendNo }) {
+  try { if (await emailLifecycle.isSuppressed(to)) return { via: 'none', reason: 'suppressed' }; } catch (_) {}
+  const acceptUrl = _inviteUrl(token);
+  const appUrl = String(FRONTEND_URL).replace(/\/+$/, '') + '/app';
+  const out = emailTemplates.render('workspace_invite', { inviterName, workspaceName, role, acceptUrl, expiresAt }, { appUrl, postalAddress: process.env.EMAIL_POSTAL_ADDRESS || '' });
+  let resendError = null;
+  if (emailSender.canDeliver(to)) {
+    const r = await emailSender.send({ to, subject: out.subject, html: out.html, text: out.text, tags: [{ name: 'template', value: 'workspace_invite' }],
+      idempotencyKey: `oriven:${emailSender.scope()}:workspace_invite:${inviteId}:${sendNo || 1}` });
+    if (r && r.id) return { via: 'resend', providerId: r.id };
+    resendError = (r && (r.error || r.skipped)) || 'unknown';
+  }
+  if (process.env.SMTP_USER && process.env.SMTP_PASS) {
+    try {
+      await _smtpTransporter().sendMail({ from: process.env.SMTP_FROM || `CAMO <${process.env.SMTP_USER}>`, to, subject: out.subject, html: out.html, text: out.text });
+      return { via: 'smtp' };
+    } catch (err) {
+      console.warn('[Invites] SMTP send failed:', err.message);
+      return { via: 'none', reason: 'smtp_failed' };
+    }
+  }
+  return { via: 'none', reason: resendError ? 'resend_failed' : (emailSender.mode() === 'off' ? 'email_off' : 'no_provider') };
+}
+app.get('/api/workspaces/:id/invitations', async (req, res) => {
+  const user = await _wsUser(req, res); if (!user) return;
+  try { res.json({ invitations: await workspaceInvites.list(user.id, req.params.id) }); }
+  catch (err) { _wsError(res, err, 'invites'); }
+});
+app.post('/api/workspaces/:id/invitations', async (req, res) => {
+  const user = await _wsUser(req, res); if (!user) return;
+  try { res.status(201).json(await workspaceInvites.create(user.id, req.params.id, req.body || {}, _inviteUrl)); }
+  catch (err) { _wsError(res, err, 'invite-create'); }
+});
+app.post('/api/workspaces/:id/invitations/:inviteId/resend', async (req, res) => {
+  const user = await _wsUser(req, res); if (!user) return;
+  try { res.json(await workspaceInvites.resend(user.id, req.params.id, req.params.inviteId, _inviteUrl)); }
+  catch (err) { _wsError(res, err, 'invite-resend'); }
+});
+app.delete('/api/workspaces/:id/invitations/:inviteId', async (req, res) => {
+  const user = await _wsUser(req, res); if (!user) return;
+  try { res.json(await workspaceInvites.revoke(user.id, req.params.id, req.params.inviteId)); }
+  catch (err) { _wsError(res, err, 'invite-revoke'); }
+});
+// Preview needs no sign-in (the invited person may not have an account yet);
+// it shows the workspace name only to whoever holds a valid token.
+app.get('/api/invitations/:token', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  let user = null;
+  if (req.headers.authorization) { try { user = await getUserFromToken(req); } catch (_) { user = null; } }
+  try { res.json({ invitation: await workspaceInvites.preview(req.params.token, user) }); }
+  catch (err) { _wsError(res, err, 'invite-preview'); }
+});
+app.post('/api/invitations/accept', async (req, res) => {
+  const user = await _wsUser(req, res); if (!user) return;
+  try { res.json(await workspaceInvites.accept(user, (req.body || {}).token)); }
+  catch (err) { _wsError(res, err, 'invite-accept'); }
+});
+app.get('/api/workspaces/:id/messages', async (req, res) => {
+  const user = await _wsUser(req, res); if (!user) return;
+  try { res.json({ messages: await workspaceInvites.messages(user.id, req.params.id, { after: req.query.after }) }); }
+  catch (err) { _wsError(res, err, 'messages'); }
+});
+app.post('/api/workspaces/:id/messages', async (req, res) => {
+  const user = await _wsUser(req, res); if (!user) return;
+  try { res.status(201).json({ message: await workspaceInvites.post(user.id, req.params.id, req.body || {}) }); }
+  catch (err) { _wsError(res, err, 'message-post'); }
 });
 
 // ── Accounts: logins, ad accounts, workspace links (2026-12) ──────────
@@ -15992,12 +16125,27 @@ app.put('/api/agent', async (req, res) => {
 // { active, state: active|expired|none, route: app|onboarding|plans,
 //   planRequired, plan, lastPlan, expiresAt } — services/entitlement.js,
 // from server-written profile fields only. Read-only.
+// Team members (2026-12): workspaces of other accounts this user may work in
+// because their owner's access is active. Without a plan of their own the
+// account then goes to the app (in such a workspace), never to the plans.
+async function _fundedTeams(userId) {
+  const out = [];
+  for (const w of await workspaces.teamWorkspaces(userId)) {
+    try { if (await _ownerAccessActive(w.ownerUserId)) out.push({ id: w.id, name: w.name, role: w.role }); } catch (_) { /* skip this one */ }
+  }
+  return out;
+}
+function _withTeams(ent, teams) {
+  if (ent.active || !teams.length) return ent;
+  return Object.assign({}, ent, { route: 'app', planRequired: false, via: 'team', ownPlan: false, teams });
+}
 app.get('/api/entitlement', async (req, res) => {
   try {
     const user = await getUserFromToken(req);
     if (!user) return res.status(401).json({ error: 'Authentication required', code: 'AUTH_REQUIRED' });
     res.set('Cache-Control', 'no-store');
-    res.json((await _entitlementFor(user)).ent);
+    const ent = (await _entitlementFor(user)).ent;
+    res.json(ent.active ? ent : _withTeams(ent, await _fundedTeams(user.id)));
   } catch (err) {
     console.error('[entitlement GET]', err.message);
     res.status(503).json({ error: 'Could not check your plan right now. Please try again.', code: 'AUTH_CHECK_FAILED' });
@@ -16016,10 +16164,15 @@ app.get('/api/onboarding/state', async (req, res) => {
     state.stage = onboarding.stage(state, fa);
     // Where this account goes, decided by the server (services/entitlement.js)
     // before the app is shown: 'app', 'onboarding' or 'plans'.
-    const { prof, flowOn, ent } = await _entitlementFor(user);
+    const { prof, flowOn, ent: ownEnt } = await _entitlementFor(user);
+    // No plan of its own but a member of a workspace someone else pays for:
+    // the app, in that workspace — no onboarding, no plan selection.
+    const ent = ownEnt.active ? ownEnt : _withTeams(ownEnt, await _fundedTeams(user.id));
     state.access = ent;
     state.flow = { enabled: false };
-    if (ent.active) {
+    if (ent.via === 'team') {
+      state.eligible = false;
+    } else if (ent.active) {
       // A paying customer always goes straight into the app — never back to
       // the onboarding or the plans. An onboarding left unfinished at payment
       // (e.g. the tab closed on Stripe) is completed here, in the background.
@@ -16238,7 +16391,8 @@ app.post('/api/onboarding/plan/regenerate', async (req, res) => {
   const user = await _flowUser(req, res, 'plan-regen', 6); if (!user) return;
   let reservation = null;
   try {
-    const { data: profile, error } = await supabaseAdmin.from('profiles').select('subscription_status, access_expires_at, access_plan').eq('id', user.id).maybeSingle();
+    // The workspace's paying owner (the user themself in their own workspaces).
+    const { data: profile, error } = await supabaseAdmin.from('profiles').select('subscription_status, access_expires_at, access_plan').eq('id', await WSC.payerFor(user.id)).maybeSingle();
     if (error) throw error;
     if (!pricing.hasAccess(profile)) return res.status(402).json({ error: 'A new marketing plan needs an active CAMO plan.', code: 'ACCESS_REQUIRED' });
     const instructions = req.body && typeof req.body.instructions === 'string' ? req.body.instructions : '';
@@ -16307,7 +16461,7 @@ async function _recoveryCtx(userId) {
 }
 app.get('/api/onboarding/recovery', async (req, res) => {
   const user = await _flowUser(req, res, 'recovery', 60); if (!user) return;
-  try { res.json(await onboardingFlow.recoveryState(user.id, await _recoveryCtx(user.id))); }
+  try { res.json(await onboardingFlow.recoveryState(user.id, await _recoveryCtx(await WSC.payerFor(user.id)))); }
   catch (err) { _flowError(res, 'recovery GET', err); }
 });
 app.post('/api/onboarding/recovery', async (req, res) => {
@@ -16318,7 +16472,7 @@ app.post('/api/onboarding/recovery', async (req, res) => {
   // recovery it always had.
   let reservation = null;
   try {
-    const ctx = await _recoveryCtx(user.id);
+    const ctx = await _recoveryCtx(await WSC.payerFor(user.id));
     if (user._ws && !user._ws.isDefault) {
       const st = await onboardingFlow.recoveryState(user.id, ctx);
       if (st.available) {
@@ -16343,14 +16497,14 @@ app.post('/api/onboarding/recovery', async (req, res) => {
 app.get('/api/onboarding/progress', async (req, res) => {
   const user = await _flowUser(req, res, 'progress', 60); if (!user) return;
   try {
-    if (!pricing.hasAccess(await _flowAccess(user.id))) return res.json({ status: 'locked', locked: true, phases: [], total: 0, completed: 0 });
+    if (!pricing.hasAccess(await _flowAccess(await WSC.payerFor(user.id)))) return res.json({ status: 'locked', locked: true, phases: [], total: 0, completed: 0 });
     res.json(Object.assign({ locked: false }, await onboardingFlow.getProgress(user.id)));
   } catch (err) { _flowError(res, 'progress GET', err); }
 });
 app.post('/api/onboarding/progress', async (req, res) => {
   const user = await _flowUser(req, res, 'progress-set', 120); if (!user) return;
   try {
-    if (!pricing.hasAccess(await _flowAccess(user.id))) return res.status(402).json({ error: 'Your plan isn’t active.', code: 'ACCESS_REQUIRED' });
+    if (!pricing.hasAccess(await _flowAccess(await WSC.payerFor(user.id)))) return res.status(402).json({ error: 'Your plan isn’t active.', code: 'ACCESS_REQUIRED' });
     const b = req.body || {};
     if (typeof b.stepId !== 'string' || typeof b.done !== 'boolean') return res.status(400).json({ error: 'stepId and done are required.', code: 'INVALID_REQUEST' });
     res.json(Object.assign({ locked: false }, await onboardingFlow.setStep(user.id, b.stepId, b.done)));
@@ -16362,11 +16516,12 @@ app.post('/api/onboarding/progress', async (req, res) => {
 app.get('/api/onboarding/plan', async (req, res) => {
   const user = await _flowUser(req, res, 'planread', 60); if (!user) return;
   try {
-    const readAccess = () => _flowAccess(user.id);
+    const payerId = await WSC.payerFor(user.id);
+    const readAccess = () => _flowAccess(payerId);
     let profile = await readAccess();
     // No access yet but a checkout was started: ask Stripe (late webhook,
     // closed browser). Only Stripe's confirmation can change the answer.
-    if (!pricing.hasAccess(profile)) {
+    if (!pricing.hasAccess(profile) && payerId === user.id) {
       const synced = await _syncPendingCheckout(user.id);
       if (synced && (synced.fulfilled || synced.already)) profile = await readAccess();
     }
@@ -18080,8 +18235,10 @@ async function _archiveStaleLearnings() {
 // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 // Uncharged background AI (recommendation narration, the daily brief) runs
 // only for accounts with active access.
+// The paying account of the current workspace (its creator) decides — for a
+// background job too, which runs inside the workspace it handles.
 async function _userHasAccess(userId) {
-  try { const { data } = await supabaseAdmin.from('profiles').select('subscription_status, access_expires_at, access_plan').eq('id', userId).maybeSingle(); return pricing.hasAccess(data); }
+  try { const payerId = await WSC.payerFor(userId); const { data } = await supabaseAdmin.from('profiles').select('subscription_status, access_expires_at, access_plan').eq('id', payerId).maybeSingle(); return pricing.hasAccess(data); }
   catch (_) { return false; }
 }
 
