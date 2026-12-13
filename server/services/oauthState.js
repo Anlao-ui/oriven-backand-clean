@@ -33,10 +33,14 @@ function _secret() {
 
 function _b64(buf) { return Buffer.from(buf).toString('base64url'); }
 
-function signState(provider, userId, now) {
+// workspaceId (2026-12): the workspace the connection was started from — the
+// callback links the new login's account there. Signed with the rest.
+function signState(provider, userId, now, workspaceId) {
   const secret = _secret();
   const t = now || Date.now();
-  const payload = _b64(JSON.stringify({ p: provider, u: String(userId), c: t, e: t + TTL_MS, n: crypto.randomBytes(8).toString('hex') }));
+  const body = { p: provider, u: String(userId), c: t, e: t + TTL_MS, n: crypto.randomBytes(8).toString('hex') };
+  if (workspaceId) body.w = String(workspaceId);
+  const payload = _b64(JSON.stringify(body));
   if (!secret) return null;
   const sig = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
   return payload + '.' + sig;
@@ -55,19 +59,19 @@ function verifyState(provider, state, now) {
   try { d = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')); } catch (_) { return null; }
   if (!d || d.p !== provider || !d.u || typeof d.e !== 'number') return null;
   if (d.e < (now || Date.now())) return null;
-  return { userId: d.u, createdAt: d.c, expires: d.e };
+  return { userId: d.u, createdAt: d.c, expires: d.e, workspaceId: d.w || null };
 }
 
 // A Map with the same interface the routes already use.
 function createStore(provider) {
   const consumed = new Map(); // state -> consumed-at (kept until it would have expired)
   class SignedStateStore extends Map {
-    sign(userId) {
-      const signed = signState(provider, userId);
+    sign(userId, workspaceId) {
+      const signed = signState(provider, userId, undefined, workspaceId);
       // No secret configured at all: fall back to the old memory-only state.
       const state = signed || crypto.randomBytes(16).toString('hex');
       const now = Date.now();
-      super.set(state, { userId, createdAt: now, expires: now + TTL_MS });
+      super.set(state, { userId, createdAt: now, expires: now + TTL_MS, workspaceId: workspaceId || null });
       return state;
     }
     get(state) {

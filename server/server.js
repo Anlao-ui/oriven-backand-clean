@@ -141,11 +141,21 @@ function decodeJwtRole(token) {
 
 // Admin Supabase client â€” must use service_role key to bypass RLS
 // Server-side options: disable session persistence (no localStorage in Node)
-const supabaseAdmin = createClient(
+const supabaseRaw = createClient(
   process.env.SUPABASE_URL,
   process.env.SUPABASE_SERVICE_ROLE_KEY,
   { auth: { autoRefreshToken: false, persistSession: false } }
 );
+// Workspaces (2026-12): every query on a workspace-owned table is limited to
+// the request's workspace (services/workspaceContext.js); supabaseRaw is only
+// for the workspace/connection tables themselves and account-wide admin work.
+const WSC = require('./services/workspaceContext');
+const workspaces = require('./services/workspaces');
+const adConnections = require('./services/adConnections');
+workspaces.init({ db: supabaseRaw });
+adConnections.init({ db: supabaseRaw, workspaces });
+WSC.init({ defaultWorkspaceFor: (uid) => workspaces.defaultFor(uid) });
+const supabaseAdmin = WSC.scopedClient(supabaseRaw);
 // Credit Manager shares this exact client -- one Supabase connection for
 // the whole app, and no risk of it racing dotenv at import time (see
 // services/creditManager.js's init() doc comment for why that mattered).
@@ -576,6 +586,152 @@ app.post('/api/email/webhook', express.raw({ type: 'application/json', limit: '2
 
 app.use(express.json({ limit: '20mb' }));
 app.use(express.urlencoded({ limit: '20mb', extended: true }));
+
+// ── Workspace of the request (2026-12) ────────────────────────────────
+// X-Workspace-Id names the workspace the signed-in user works in (default:
+// their own business workspace). The user must be a member — checked here,
+// on the server, for every /api request; the rest of the request then runs
+// in that workspace (services/workspaceContext.js scopes every query).
+// Account-level routes (onboarding, assistant choice) always use the
+// account's own default workspace. Viewers can only read.
+const _WS_ACCOUNT_LEVEL = (method, p) =>
+  (/^\/onboarding\//.test(p) && !(/^\/onboarding\/(progress|recovery)$/.test(p) || (p === '/onboarding/plan' && method === 'GET') || p === '/onboarding/plan/regenerate'))
+  || /^\/agent$/.test(p);
+const _WS_VIEWER_WRITES = [/^\/workspaces(\/|$)/, /^\/account\//, /^\/profile(\/|$)/, /^\/billing\//, /^\/checkout/, /^\/support/, /^\/preferences$/, /^\/email\//, /^\/t$/, /^\/analytics\/event/];
+app.use('/api', async (req, res, next) => {
+  if (!req.headers.authorization) return next();
+  let user = null;
+  try { user = await getUserFromToken(req); } catch (_) { user = null; }
+  if (!user) return next();
+  const wanted = _WS_ACCOUNT_LEVEL(req.method, req.path) ? null : (req.headers['x-workspace-id'] || null);
+  let ws;
+  try { ws = await workspaces.resolve(user.id, wanted ? String(wanted) : null); }
+  catch (err) {
+    console.error('[Workspaces] resolve failed:', err.code || err.message);
+    return res.status(503).json({ error: 'Your workspace could not be loaded right now. Please try again.', code: 'WORKSPACE_UNAVAILABLE' });
+  }
+  if (!ws) return res.status(403).json({ error: 'You don\u2019t have access to this workspace (anymore). Switch to another workspace.', code: 'WORKSPACE_FORBIDDEN' });
+  if (ws.role === 'viewer' && req.method !== 'GET' && req.method !== 'HEAD' && !_WS_VIEWER_WRITES.some((r) => r.test(req.path))) {
+    return res.status(403).json({ error: 'You can view this workspace but not change it.', code: 'WORKSPACE_READ_ONLY' });
+  }
+  user._ws = ws;
+  res.set('X-Workspace-Id', ws.id);
+  WSC.run({ userId: user.id, workspaceId: ws.id, role: ws.role, isDefault: ws.isDefault, ownerUserId: ws.ownerUserId }, () => next());
+});
+
+// ── Which ad account a platform request uses (2026-12) ────────────────
+// A request about one campaign (/api/<platform>/campaign/:id…, or
+// ?campaign_id= on the ad set / ad lists) uses the ad account that campaign
+// was published to — recorded by the publish (ledger / campaigns row), kept
+// for good — never the workspace's default, whatever was switched since.
+//   • known campaign, its account linked here     → that account
+//   • known campaign, its account not linked here → 409 CAMPAIGN_ACCOUNT_MISSING
+//   • adAccountId sent that contradicts the record → 409 WRONG_ACCOUNT
+//   • unknown campaign (made outside CAMO)        → the adAccountId sent, else
+//     the only account; with several and none chosen → 409 ACCOUNT_REQUIRED
+// Other platform requests use ?adAccountId= / X-Ad-Account-Id when given
+// (validated against the workspace), else the workspace default.
+const _PLATFORM_PROVIDER = { meta: 'meta_ads', google: 'google_ads', tiktok: 'tiktok_ads', pinterest: 'pinterest_ads', snapchat: 'snapchat_ads' };
+async function _campaignRecord(platform, campaignId) {
+  const cid = String(campaignId);
+  try {
+    const { data } = await supabaseAdmin.from('publish_operations').select('external_account_id, ad_account_id, external_campaign_id')
+      .eq('platform', platform).eq('external_campaign_id', cid).eq('state', 'published').limit(1);
+    if (data && data[0] && data[0].external_account_id) return data[0];
+  } catch (_) { /* ledger missing: campaigns row */ }
+  try {
+    const { data } = await supabaseAdmin.from('campaigns').select('external_account_id, ad_account_id, target, name')
+      .eq('platform', platform).eq('external_campaign_id', cid).limit(1);
+    if (data && data[0] && (data[0].external_account_id || data[0].ad_account_id)) return data[0];
+  } catch (_) {}
+  return null;
+}
+// The same rule for server-side actions (automations, Autopilot approvals):
+// a campaign is changed only through the ad account it belongs to.
+async function _targetCampaign(platform, campaignId, fallbackAdAccountId) {
+  const c = WSC.current();
+  const provider = _PLATFORM_PROVIDER[platform];
+  if (!c || !c.workspaceId || !provider) return; // system mode: the account's own default (pre-workspace behaviour)
+  c.targets = c.targets || {};
+  const rec = campaignId ? await _campaignRecord(platform, campaignId) : null;
+  if (rec) {
+    await adConnections.importLegacy(c.ownerUserId || c.userId);
+    const e = await adConnections.accountForRecord(c.workspaceId, provider, rec);
+    if (!e) throw new adConnections.AccountError(409, 'CAMPAIGN_ACCOUNT_MISSING', 'This campaign belongs to ' + adConnections.LABEL[provider] + ' ad account ' + (rec.external_account_id || '') + ', which is not connected to this workspace.');
+    c.targets[provider] = e.account.id;
+    if (c.requireAccount) delete c.requireAccount[provider];
+    return;
+  }
+  if (fallbackAdAccountId) { c.targets[provider] = String(fallbackAdAccountId); return; }
+  delete c.targets[provider];
+  c.requireAccount = Object.assign({}, c.requireAccount, { [provider]: true });
+}
+function _useAccount(platform, adAccountId, opts) {
+  const c = WSC.current();
+  const provider = _PLATFORM_PROVIDER[platform];
+  if (!c || !provider) return;
+  c.targets = c.targets || {};
+  c.requireAccount = Object.assign({}, c.requireAccount);
+  if (adAccountId) c.targets[provider] = String(adAccountId); else delete c.targets[provider];
+  if (!adAccountId && opts && opts.require) c.requireAccount[provider] = true; else delete c.requireAccount[provider];
+}
+function _inWorkspaceOf(row, fn) {
+  if (!row || !row.workspace_id || !row.user_id) return fn();
+  return WSC.run({ userId: row.user_id, workspaceId: row.workspace_id, role: 'owner', ownerUserId: row.user_id, system: true }, fn);
+}
+app.use('/api', async (req, res, next) => {
+  const ctx = WSC.current();
+  if (!ctx || !ctx.workspaceId) return next();
+  const m = /^\/(meta|google|tiktok|pinterest|snapchat)\/(.+)$/.exec(req.path);
+  // Connecting a login adds ad accounts to the workspace: never for viewers.
+  if (m && m[2] === 'auth-url' && ctx.role === 'viewer') return res.status(403).json({ error: 'Viewers can\'t connect ad platforms to this workspace.', code: 'WORKSPACE_READ_ONLY' });
+  if (!m || /^(auth-url|status|accounts|disconnect|config-check)$/.test(m[2])) return next();
+  // Routes with their own catch answer { error, meta_code } etc.: add the
+  // account error's code (ACCOUNT_REQUIRED, WRONG_ACCOUNT, …) so the app can
+  // show the account picker / reconnect step.
+  const _json = res.json.bind(res);
+  res.json = (body) => {
+    const ae = ctx._accountError;
+    if (ae && res.statusCode >= 400 && body && typeof body === 'object' && !Array.isArray(body) && !body.code && typeof body.error === 'string' && body.error.indexOf(ae.message) !== -1) {
+      body = Object.assign({}, body, { code: ae.code }, ae.accounts ? { accounts: ae.accounts } : {});
+      if (res.statusCode === 500) res.status(ae.status || 409);
+    }
+    return _json(body);
+  };
+  const platform = m[1], provider = _PLATFORM_PROVIDER[platform];
+  const explicitRaw = req.query.adAccountId || req.headers['x-ad-account-id'] || (req.body && typeof req.body === 'object' && req.body.adAccountId) || null;
+  const explicit = explicitRaw ? String(explicitRaw).slice(0, 80) : null;
+  const cm = /^campaign\/([^/]+)/.exec(m[2]);
+  const campaignId = cm ? decodeURIComponent(cm[1]) : (req.query.campaign_id || req.query.campaignId || null);
+  try {
+    if (campaignId) {
+      const rec = await _campaignRecord(platform, campaignId);
+      if (rec) {
+        await adConnections.importLegacy(ctx.ownerUserId || ctx.userId);
+        const e = await adConnections.accountForRecord(ctx.workspaceId, provider, rec);
+        if (!e) {
+          ctx.targets[provider] = { error: new adConnections.AccountError(409, 'CAMPAIGN_ACCOUNT_MISSING',
+            'This campaign belongs to ' + adConnections.LABEL[provider] + ' ad account ' + (rec.external_account_id || '') + ', which is not connected to this workspace. Reconnect that account in Accounts — CAMO never manages a campaign through another account.') };
+        } else {
+          if (explicit && explicit !== e.account.id && adConnections.normExt(provider, explicit) !== e.account.external_account_id) {
+            return res.status(409).json({ error: 'This campaign belongs to a different ad account than the one selected.', code: 'WRONG_ACCOUNT' });
+          }
+          ctx.targets[provider] = e.account.id;
+        }
+      } else if (explicit) ctx.targets[provider] = explicit;
+      // A campaign CAMO has no record of (made in the platform's own tool):
+      // the workspace's default account, i.e. the account whose campaign list
+      // the user is looking at. Every platform scopes the action to that
+      // account (Meta ownership check, Google customers/<id>, TikTok
+      // advertiser_id, Pinterest / Snapchat ad-account paths), so a campaign
+      // of another account is refused, never changed.
+    } else if (explicit) ctx.targets[provider] = explicit;
+  } catch (err) {
+    console.error('[Workspaces] campaign account lookup failed:', err.code || err.message);
+    return res.status(503).json({ error: 'Could not check which ad account this campaign uses. Nothing was changed — please try again.', code: 'ACCOUNT_LOOKUP_FAILED' });
+  }
+  next();
+});
 
 // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 // V8 â€” Creative Engine (Epic 1). Not a rewrite of the working generator
@@ -1130,6 +1286,8 @@ const _AI_MEMO_TTL_MS = 6 * 60 * 60 * 1000;
 const _AI_MEMO_MAX = 500;
 const _aiMemo = new Map();
 const _aiMemoInflight = new Map();
+// The current workspace for in-memory cache keys ('' outside a workspace).
+function _wsKey() { const c = WSC.current(); return (c && c.workspaceId) || ''; }
 // opts.memoKey: cache by PURPOSE instead of exact prompt text. Page-load
 // narratives (briefings, insights) embed live numbers that change every few
 // minutes for an active advertiser, so an exact-prompt key regenerated them
@@ -1141,9 +1299,12 @@ async function _aimlTextMemo(taskType, system, user, opts = {}) {
   const uid = ctx && ctx.userId;
   const { memoKey, memoTtlMs, ...callOpts } = opts;
   if (!uid) return _aimlText(taskType, system, user, callOpts);
+  // Per workspace too (2026-12): a purpose-keyed narrative of one client is
+  // never served in another client's workspace.
+  const wsk = _wsKey();
   const key = crypto.createHash('sha256').update(JSON.stringify(memoKey
-    ? [uid, taskType, 'k', memoKey]
-    : [uid, taskType, callOpts.model || '', callOpts.max_tokens || '', system || '', user || ''])).digest('hex');
+    ? [uid, wsk, taskType, 'k', memoKey]
+    : [uid, wsk, taskType, callOpts.model || '', callOpts.max_tokens || '', system || '', user || ''])).digest('hex');
   const hit = _aiMemo.get(key);
   if (hit && hit.expires > Date.now()) {
     console.log('[AIUsage] ' + JSON.stringify({ ts: new Date().toISOString(), event: 'ai_memo_hit', task: taskType, route: ctx.route || undefined, userId: uid }));
@@ -7103,11 +7264,12 @@ app.post('/api/ai/chat', requireSubIfAuthed, paidActions.laneGuard('chat'), asyn
   // Prefer authoritative connected-account names from the DB when the caller is authenticated.
   if (req.user) {
     try {
-      const { data: rows } = await supabaseAdmin
-        .from('integrations')
-        .select('provider, active_ad_account')
-        .eq('user_id', req.user.id)
-        .in('provider', ['google_ads', 'meta_ads', 'tiktok_ads']);
+      // This workspace's accounts only (never another client's).
+      const rows = [];
+      for (const prov of ['google_ads', 'meta_ads', 'tiktok_ads']) {
+        const v = await adConnections.view(req.user, prov).catch(() => null);
+        if (v) rows.push({ provider: prov, active_ad_account: v.active_ad_account });
+      }
       (rows || []).forEach(row => {
         const acct = row.active_ad_account;
         const name = acct && (acct.account_name || acct.account_id);
@@ -7588,6 +7750,7 @@ function _releasePublishLock(key) { if (key) _publishInFlight.delete(key); }
 // (services/campaignSpec.js) and created PAUSED. Getters: several helpers
 // below are consts defined later in this file; they're read per request.
 const _publishRoutes = require('./routes/publishRoutes')(app, {
+  WSC, adConnections,
   requireSubOrFreeStrict, getUserFromToken, supabaseAdmin,
   getMetaAccess: (u) => _getMetaAccess(u), metaFetch: (p, t, q) => _metaFetch(p, t, q), get META_GRAPH() { return META_GRAPH; },
   getGadsAccess: (u) => _getGadsAccess(u), gadsQuery: (t, c, q, l) => _gadsQuery(t, c, q, l), gadsResolveBudgetName: (...a) => _gadsResolveBudgetName(...a),
@@ -7620,6 +7783,10 @@ const _automations = require('./routes/automationRoutes')(app, {
   // Switching a Meta / TikTok / Pinterest campaign on goes through the same
   // activation as Launch (services/campaignActivation.js).
   activateCampaign: (userId, platform, campaignId) => _activateCampaign({ id: userId }, platform, campaignId),
+  // Workspaces (2026-12): each rule/job runs in its workspace, on its campaign's own account.
+  inWorkspace: _inWorkspaceOf, useAccount: _useAccount,
+  targetCampaign: (platform, campaignId, adAccountId) => _targetCampaign(platform, campaignId, adAccountId),
+  currentAccount: async (userId, platform) => { const r = await adConnections.resolveTarget({ id: userId }, _PLATFORM_PROVIDER[platform]); return r.entry ? r.entry.account.id : null; },
   platformHelpers: {
     _getGadsAccess: (u) => _getGadsAccess(u), _gadsQuery: (t, c, q, l) => _gadsQuery(t, c, q, l), _gadsMutate: (t, c, r, o, l) => _gadsMutate(t, c, r, o, l),
     _getMetaAccess: (u) => _getMetaAccess(u), _metaFetch: (p, t, q) => _metaFetch(p, t, q), _metaApiPost: (p, t, b) => _metaApiPost(p, t, b), _metaConversions: (a) => _metaConversions(a),
@@ -7868,6 +8035,52 @@ async function _fetchGoogleAdsAccounts(accessToken) {
 }
 
 // State store: random hex â†’ { userId, expires }. Expires after 10 min.
+// OAuth callbacks (2026-12): the login is saved as one of the account's
+// connections (a second login of the same platform is added, the same login
+// is updated) with the ad accounts it reaches; the workspace the connection
+// was started from gets its only account linked when it has none yet.
+// Returns null on success, else the error.
+async function _saveOAuthConnection(provider, stateData, fields) {
+  try {
+    let wsId = null;
+    try {
+      const ws = await workspaces.resolve(stateData.userId, stateData.workspaceId || null);
+      if (ws && ws.role !== 'viewer') wsId = ws.id;
+    } catch (_) { /* saved without linking */ }
+    await adConnections.saveConnection(Object.assign({ userId: stateData.userId, workspaceId: wsId, provider }, fields));
+    return null;
+  } catch (err) { return err; }
+}
+// The older per-platform "Disconnect" (Ad Platforms panel): disconnects the
+// login this workspace currently uses for that platform (only the user's own
+// login; another member's login is removed in Accounts by its owner).
+async function _disconnectCurrent(user, provider) {
+  try {
+    const v = await adConnections.view(user, provider).catch(() => null);
+    let connId = v && v._connection_id;
+    if (!connId) {
+      const own = await adConnections.ownConnections(user.id, provider);
+      connId = own[0] && own[0].connection.id;
+    }
+    if (!connId) return { error: null };
+    await adConnections.disconnect(user, connId);
+    return { error: null };
+  } catch (err) {
+    if (err && err.code === 'CONNECTION_NOT_FOUND') return { error: { message: 'This login was connected by another member of the workspace.' } };
+    return { error: err };
+  }
+}
+// The workspace a /auth/<platform>?token=…&workspace=… connection starts in:
+// the requested one when the user may change it (owner/editor), else null;
+// none requested → the account's default workspace.
+async function _oauthWorkspace(req, userId) {
+  try {
+    const wanted = req.query && req.query.workspace ? String(req.query.workspace) : null;
+    const ws = await workspaces.resolve(userId, wanted);
+    if (!ws || ws.role === 'viewer') return null;
+    return ws.id;
+  } catch (err) { console.warn('[OAuth] workspace check failed:', err.code || err.message); return null; }
+}
 const _googleOAuthStates = oauthState.createStore('google'); // signed state: survives a restart (services/oauthState.js)
 setInterval(function() {
   const now = Date.now();
@@ -7883,7 +8096,7 @@ app.get('/api/google/auth-url', async (req, res) => {
   if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET) {
     return res.status(503).json({ error: 'Google OAuth not configured on server' });
   }
-  const state = _googleOAuthStates.sign(user.id);
+  const state = _googleOAuthStates.sign(user.id, user._ws && user._ws.id);
   const params = new URLSearchParams({
     client_id:     GOOGLE_CLIENT_ID,
     redirect_uri:  GOOGLE_REDIRECT_URI,
@@ -7963,32 +8176,11 @@ app.get('/auth/google/callback', async (req, res) => {
     return { accounts: [], error: err && err.message ? err.message : 'Unexpected error fetching Google Ads accounts' };
   });
 
-  const _integrationRow = {
-    user_id:                 userId,
-    provider:                'google_ads',
-    google_email:             googleEmail,
-    access_token:             tokens.access_token,
-    refresh_token:            tokens.refresh_token || null,
-    token_expiry:             tokenExpiry,
-    connected_at:             new Date().toISOString(),
-    google_ads_accounts:      gadsAccounts,
-    google_ads_accounts_error: gadsDiscoverErr || null
-  };
-  let { error: dbError } = await supabaseAdmin
-    .from('integrations')
-    .upsert(_integrationRow, { onConflict: 'user_id,provider' });
-
-  // google_ads_accounts_error is a new column (see REQUIRED MIGRATION at
-  // _fetchGoogleAdsAccounts) that may not exist yet in every environment --
-  // retry without it rather than failing the whole connection over one
-  // optional diagnostic field, same convention already used elsewhere in
-  // this file for opportunistic columns (e.g. business_profile.logo_url).
-  if (dbError && /google_ads_accounts_error/.test(dbError.message || '')) {
-    delete _integrationRow.google_ads_accounts_error;
-    ({ error: dbError } = await supabaseAdmin
-      .from('integrations')
-      .upsert(_integrationRow, { onConflict: 'user_id,provider' }));
-  }
+  const dbError = await _saveOAuthConnection('google_ads', stateData, {
+    externalUserId: googleEmail, externalUserName: googleEmail,
+    tokens: { access_token: tokens.access_token, refresh_token: tokens.refresh_token || null, token_expiry: tokenExpiry, scopes: tokens.scope || null },
+    accounts: gadsAccounts, discoveryError: gadsDiscoverErr || null,
+  });
 
   if (dbError) {
     console.error('[Google OAuth] DB upsert error:', dbError.message);
@@ -8009,12 +8201,7 @@ app.get('/api/google/status', async (req, res) => {
   // _fetchGoogleAdsAccounts) -- select('*') so a not-yet-migrated column
   // never turns into a hard query failure, matching this route's own
   // graceful-degradation convention elsewhere in the file.
-  const { data, error } = await supabaseAdmin
-    .from('integrations')
-    .select('*')
-    .eq('user_id', user.id)
-    .eq('provider', 'google_ads')
-    .maybeSingle();
+  const { data, error } = await adConnections.get(user, 'google_ads');
 
   if (error) return res.status(500).json({ error: 'Database error' });
   if (!data)  return res.json({ connected: false });
@@ -8061,12 +8248,7 @@ app.get('/api/google/accounts', async (req, res) => {
     if (!user) return res.status(401).json({ error: 'Authentication required' });
     console.log('[Accounts] user:', user.id);
 
-    const { data: integration, error: fetchErr } = await supabaseAdmin
-      .from('integrations')
-      .select('access_token, refresh_token, token_expiry')
-      .eq('user_id', user.id)
-      .eq('provider', 'google_ads')
-      .maybeSingle();
+    const { data: integration, error: fetchErr } = await adConnections.get(user, 'google_ads');
 
     if (fetchErr) {
       console.error('[Accounts] DB fetch error:', fetchErr.message);
@@ -8097,10 +8279,10 @@ app.get('/api/google/accounts', async (req, res) => {
           return res.status(401).json({ error: 'Token refresh failed â€” reconnect Google Ads' });
         }
         accessToken = refreshed.access_token;
-        await supabaseAdmin.from('integrations').update({
+        await adConnections.updateConnection(integration._connection_id, {
           access_token: refreshed.access_token,
           token_expiry: new Date(Date.now() + (refreshed.expires_in || 3600) * 1000).toISOString()
-        }).eq('user_id', user.id).eq('provider', 'google_ads');
+        });
         console.log('[Accounts] token refreshed OK');
       } catch (err) {
         console.error('[Accounts] token refresh threw:', err.message);
@@ -8117,15 +8299,9 @@ app.get('/api/google/accounts', async (req, res) => {
     // stale/partial accounts, or one that returned zero, left no trace
     // for /api/google/status to later report "the last refresh failed"
     // rather than "this account genuinely has zero Ads accounts").
-    const { error: updateErr } = await supabaseAdmin.from('integrations')
-      .update({ google_ads_accounts: accounts, google_ads_accounts_error: gadsErr || null })
-      .eq('user_id', user.id)
-      .eq('provider', 'google_ads');
+    const { error: updateErr } = await adConnections.update(user, 'google_ads', { google_ads_accounts: accounts, google_ads_accounts_error: gadsErr || null });
     if (updateErr && /google_ads_accounts_error/.test(updateErr.message || '')) {
-      const { error: retryErr } = await supabaseAdmin.from('integrations')
-        .update({ google_ads_accounts: accounts })
-        .eq('user_id', user.id)
-        .eq('provider', 'google_ads');
+      const { error: retryErr } = await adConnections.update(user, 'google_ads', { google_ads_accounts: accounts });
       if (retryErr) console.warn('[Accounts] update warning:', retryErr.message);
     } else if (updateErr) {
       console.warn('[Accounts] update warning:', updateErr.message);
@@ -8148,22 +8324,13 @@ app.post('/api/google/disconnect', async (req, res) => {
   if (!user) return res.status(401).json({ error: 'Authentication required' });
 
   try {
-    const { data } = await supabaseAdmin
-      .from('integrations')
-      .select('access_token')
-      .eq('user_id', user.id)
-      .eq('provider', 'google_ads')
-      .maybeSingle();
+    const { data } = await adConnections.get(user, 'google_ads');
     if (data && data.access_token) {
       await fetch('https://oauth2.googleapis.com/revoke?token=' + encodeURIComponent(data.access_token), { method: 'POST' });
     }
   } catch (_) {}
 
-  const { error } = await supabaseAdmin
-    .from('integrations')
-    .delete()
-    .eq('user_id', user.id)
-    .eq('provider', 'google_ads');
+  const { error } = await _disconnectCurrent(user, 'google_ads');
 
   if (error) return res.status(500).json({ error: 'Database error' });
 
@@ -8192,12 +8359,7 @@ app.post('/api/google/active-account', async (req, res) => {
     if (!account_id) return res.status(400).json({ error: 'account_id is required' });
     const requestedId = String(account_id).replace(/-/g, '');
 
-    const { data: integration, error: fetchErr } = await supabaseAdmin
-      .from('integrations')
-      .select('google_ads_accounts')
-      .eq('user_id', user.id)
-      .eq('provider', 'google_ads')
-      .maybeSingle();
+    const { data: integration, error: fetchErr } = await adConnections.get(user, 'google_ads');
     if (fetchErr) {
       console.error('[ActiveAccount] DB fetch error:', fetchErr.message);
       return res.status(500).json({ error: 'Database error' });
@@ -8222,11 +8384,7 @@ app.post('/api/google/active-account', async (req, res) => {
       parent_manager_id: match.parent_manager_id ? String(match.parent_manager_id) : null
     };
 
-    const { error } = await supabaseAdmin
-      .from('integrations')
-      .update({ active_ad_account })
-      .eq('user_id', user.id)
-      .eq('provider', 'google_ads');
+    const { error } = await adConnections.update(user, 'google_ads', { active_ad_account });
 
     if (error) {
       console.error('[ActiveAccount] DB error:', error.message);
@@ -8273,7 +8431,9 @@ app.get('/auth/google', async (req, res) => {
     return res.redirect(frontendBase + '/app?google_error=auth_error');
   }
 
-  const state = _googleOAuthStates.sign(userId);
+  const wsForState = await _oauthWorkspace(req, userId);
+  if (!wsForState) return res.redirect(frontendBase + '/app?google_error=workspace');
+  const state = _googleOAuthStates.sign(userId, wsForState);
 
   const params = new URLSearchParams({
     client_id:     GOOGLE_CLIENT_ID,
@@ -8297,12 +8457,7 @@ app.get('/api/google-ads/accounts', async (req, res) => {
     const user = await getUserFromToken(req);
     if (!user) return res.status(401).json({ error: 'Authentication required' });
 
-    const { data: intg, error: fetchErr } = await supabaseAdmin
-      .from('integrations')
-      .select('access_token, refresh_token, token_expiry')
-      .eq('user_id', user.id)
-      .eq('provider', 'google_ads')
-      .maybeSingle();
+    const { data: intg, error: fetchErr } = await adConnections.get(user, 'google_ads');
 
     if (fetchErr) {
       console.error('[google-ads/accounts] DB error:', fetchErr.message);
@@ -8333,10 +8488,10 @@ app.get('/api/google-ads/accounts', async (req, res) => {
         return res.status(401).json({ error: 'Token refresh failed â€” reconnect Google Ads' });
       }
       accessToken = rfData.access_token;
-      await supabaseAdmin.from('integrations').update({
+      await adConnections.updateConnection(intg._connection_id, {
         access_token: accessToken,
         token_expiry: new Date(Date.now() + (rfData.expires_in || 3600) * 1000).toISOString()
-      }).eq('user_id', user.id).eq('provider', 'google_ads');
+      });
     }
 
     const { accounts, error: gadsErr } = await _fetchGoogleAdsAccounts(accessToken);
@@ -8345,10 +8500,7 @@ app.get('/api/google-ads/accounts', async (req, res) => {
     }
 
     // Persist updated list (non-fatal)
-    await supabaseAdmin.from('integrations')
-      .update({ google_ads_accounts: accounts })
-      .eq('user_id', user.id)
-      .eq('provider', 'google_ads');
+    await adConnections.update(user, 'google_ads', { google_ads_accounts: accounts });
 
     res.json({
       accounts: accounts.map(a => ({
@@ -8535,7 +8687,7 @@ async function _tiktokPost(path, accessToken, body) {
 // Business API docs (POST /open_api/v1.3/oauth2/refresh_token/,
 // grant_type=refresh_token) — same base URL/app credentials the
 // existing token-exchange call in /auth/tiktok/callback already uses.
-async function _refreshTikTokToken(userId, refreshToken) {
+async function _refreshTikTokToken(connectionId, refreshToken) {
   const res = await fetch(TIKTOK_API + '/oauth2/refresh_token/', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -8549,24 +8701,19 @@ async function _refreshTikTokToken(userId, refreshToken) {
   const newExpiry = data.data.token_expiry_ts
     ? new Date(data.data.token_expiry_ts * 1000).toISOString()
     : new Date(Date.now() + 23 * 60 * 60 * 1000).toISOString();
-  await supabaseAdmin.from('integrations').update({
+  await adConnections.updateConnection(connectionId, {
     access_token: newAccessToken,
     // TikTok may or may not rotate the refresh_token on each refresh —
     // never overwrite a real stored one with an absent value (same
     // defensive rule Pinterest's refresh already follows).
     refresh_token: data.data.refresh_token || refreshToken,
     token_expiry: newExpiry,
-  }).eq('user_id', userId).eq('provider', 'tiktok_ads');
+  });
   return newAccessToken;
 }
 
 async function _getTikTokAccess(user) {
-  const { data: intg, error } = await supabaseAdmin
-    .from('integrations')
-    .select('access_token, refresh_token, token_expiry, active_ad_account, active_identity')
-    .eq('user_id', user.id)
-    .eq('provider', 'tiktok_ads')
-    .maybeSingle();
+  const { data: intg, error } = await adConnections.get(user, 'tiktok_ads');
   if (error || !intg) {
     const e = new Error('TikTok Ads not connected'); e.status = 400; throw e;
   }
@@ -8575,7 +8722,7 @@ async function _getTikTokAccess(user) {
     if (!intg.refresh_token) {
       const e = new Error('TikTok access token expired — reconnect TikTok Ads in Integrations'); e.status = 401; throw e;
     }
-    accessToken = await _refreshTikTokToken(user.id, intg.refresh_token);
+    accessToken = await _refreshTikTokToken(intg._connection_id, intg.refresh_token);
   }
   const active = intg.active_ad_account;
   if (!active || !active.account_id) {
@@ -8584,6 +8731,7 @@ async function _getTikTokAccess(user) {
   const activeIdentity = intg.active_identity || null;
   return {
     accessToken,
+    camoAccountId: intg._ad_account_id || null, connectionId: intg._connection_id || null,
     advertiserId: String(active.account_id),
     accountName:  active.account_name || active.account_id,
     identityId:   activeIdentity && activeIdentity.identity_id   ? String(activeIdentity.identity_id) : null,
@@ -8834,12 +8982,7 @@ app.post('/api/google/campaign/:id/resume', async (req, res) => {
     // ── DIAGNOSTIC CONTEXT ──────────────────────────────────────────────
     let _diagGoogleEmail = null;
     try {
-      const { data: intgRow } = await supabaseAdmin
-        .from('integrations')
-        .select('google_email')
-        .eq('user_id', user.id)
-        .eq('provider', 'google_ads')
-        .maybeSingle();
+      const { data: intgRow } = await adConnections.get(user, 'google_ads');
       _diagGoogleEmail = intgRow && intgRow.google_email;
     } catch (_) {}
 
@@ -9014,7 +9157,9 @@ app.get('/auth/tiktok', async (req, res) => {
     return res.redirect(frontendBase + '/app?tiktok_error=auth_error');
   }
 
-  const state = _tiktokOAuthStates.sign(userId);
+  const wsForState = await _oauthWorkspace(req, userId);
+  if (!wsForState) return res.redirect(frontendBase + '/app?tiktok_error=workspace');
+  const state = _tiktokOAuthStates.sign(userId, wsForState);
 
   const params = new URLSearchParams({
     app_id:       TIKTOK_APP_ID,
@@ -9036,7 +9181,7 @@ app.get('/api/tiktok/auth-url', async (req, res) => {
   if (!TIKTOK_APP_ID || !TIKTOK_APP_SECRET) {
     return res.status(503).json({ error: 'TikTok OAuth not configured on server' });
   }
-  const state = _tiktokOAuthStates.sign(user.id);
+  const state = _tiktokOAuthStates.sign(user.id, user._ws && user._ws.id);
   const params = new URLSearchParams({
     app_id:       TIKTOK_APP_ID,
     state:        state,
@@ -9124,36 +9269,15 @@ app.get('/auth/tiktok/callback', async (req, res) => {
 
   // Step 4: Upsert into Supabase
   console.log('[TikTok Callback Step 4] Upserting to Supabase | user:', userId, '| displayName:', displayName, '| accounts:', adAccounts.length, '| tokenExpiry:', tokenExpiry);
-  const { data: upsertData, error: dbError } = await supabaseAdmin
-    .from('integrations')
-    .upsert({
-      user_id:             userId,
-      provider:            'tiktok_ads',
-      tiktok_display_name: displayName,
-      access_token:        accessToken,
-      refresh_token:       refreshToken,
-      token_expiry:        tokenExpiry,
-      connected_at:        new Date().toISOString(),
-      tiktok_ads_accounts: adAccounts
-    }, { onConflict: 'user_id,provider' })
-    .select('user_id, provider, tiktok_display_name, token_expiry, tiktok_ads_accounts');
-
-  console.log('[TikTok Callback Step 4] Upsert result | error:', dbError ? dbError.message : 'none', '| returned rows:', upsertData ? upsertData.length : 0);
-
+  const dbError = await _saveOAuthConnection('tiktok_ads', stateData, {
+    externalUserName: displayName,
+    tokens: { access_token: accessToken, refresh_token: refreshToken, token_expiry: tokenExpiry },
+    accounts: adAccounts,
+  });
   if (dbError) {
-    console.error('[TikTok Callback Step 4] DB upsert FAILED:', JSON.stringify(dbError));
+    console.error('[TikTok Callback Step 4] saving the connection FAILED:', dbError.message);
     return res.redirect(frontendBase + '/app?tiktok_error=db');
   }
-
-  // Step 5: Read-back verification
-  const { data: readBack, error: readErr } = await supabaseAdmin
-    .from('integrations')
-    .select('user_id, provider, tiktok_display_name, connected_at, token_expiry, tiktok_ads_accounts, active_ad_account')
-    .eq('user_id', userId)
-    .eq('provider', 'tiktok_ads')
-    .maybeSingle();
-  console.log('[TikTok Callback Step 5] DB read-back | error:', readErr ? readErr.message : 'none');
-  console.log('[TikTok Callback Step 5] DB read-back | data:', JSON.stringify(readBack));
 
   console.log('[TikTok Callback] Success | user:', userId, '| name:', displayName, '| accounts:', adAccounts.length);
   onboarding.recordEvent({ name: 'advertising_account_connection_completed', userId: userId, props: { channel: 'tiktok' } });
@@ -9166,12 +9290,7 @@ app.get('/api/tiktok/status', async (req, res) => {
   if (!user) return res.status(401).json({ error: 'Authentication required' });
 
   console.log('[TikTok Status] Querying integrations for user:', user.id);
-  const { data, error } = await supabaseAdmin
-    .from('integrations')
-    .select('*')
-    .eq('user_id', user.id)
-    .eq('provider', 'tiktok_ads')
-    .maybeSingle();
+  const { data, error } = await adConnections.get(user, 'tiktok_ads');
 
   console.log('[TikTok Status] Query result | error:', error ? error.message : 'none', '| data:', data ? JSON.stringify(data) : 'null');
   if (error) { console.error('[TikTok Status] DB error:', JSON.stringify(error)); return res.status(500).json({ error: 'Database error', detail: error.message }); }
@@ -9197,12 +9316,7 @@ app.get('/api/tiktok/accounts', async (req, res) => {
     const user = await getUserFromToken(req);
     if (!user) return res.status(401).json({ error: 'Authentication required' });
 
-    const { data: intg, error: fetchErr } = await supabaseAdmin
-      .from('integrations')
-      .select('access_token, token_expiry')
-      .eq('user_id', user.id)
-      .eq('provider', 'tiktok_ads')
-      .maybeSingle();
+    const { data: intg, error: fetchErr } = await adConnections.get(user, 'tiktok_ads');
 
     if (fetchErr) return res.status(500).json({ error: 'Database error' });
     if (!intg)    return res.status(404).json({ error: 'TikTok Ads not connected' });
@@ -9212,10 +9326,7 @@ app.get('/api/tiktok/accounts', async (req, res) => {
 
     const accounts = await _fetchTikTokAdvertisers(intg.access_token);
 
-    await supabaseAdmin.from('integrations')
-      .update({ tiktok_ads_accounts: accounts })
-      .eq('user_id', user.id)
-      .eq('provider', 'tiktok_ads');
+    await adConnections.update(user, 'tiktok_ads', { tiktok_ads_accounts: accounts });
 
     res.json({ accounts });
   } catch (err) {
@@ -9229,11 +9340,7 @@ app.post('/api/tiktok/disconnect', async (req, res) => {
   const user = await getUserFromToken(req);
   if (!user) return res.status(401).json({ error: 'Authentication required' });
 
-  const { error } = await supabaseAdmin
-    .from('integrations')
-    .delete()
-    .eq('user_id', user.id)
-    .eq('provider', 'tiktok_ads');
+  const { error } = await _disconnectCurrent(user, 'tiktok_ads');
 
   if (error) {
     console.error('[TikTok disconnect] DB error:', error.message);
@@ -9260,12 +9367,7 @@ app.post('/api/tiktok/active-account', async (req, res) => {
   if (!advertiser_id) return res.status(400).json({ error: 'advertiser_id is required' });
   const requestedId = String(advertiser_id);
 
-  const { data: integration, error: fetchErr } = await supabaseAdmin
-    .from('integrations')
-    .select('tiktok_ads_accounts, active_ad_account')
-    .eq('user_id', user.id)
-    .eq('provider', 'tiktok_ads')
-    .maybeSingle();
+  const { data: integration, error: fetchErr } = await adConnections.get(user, 'tiktok_ads');
   if (fetchErr) {
     console.error('[TikTok ActiveAccount] DB fetch error:', fetchErr.message);
     return res.status(500).json({ error: 'Database error' });
@@ -9291,11 +9393,7 @@ app.post('/api/tiktok/active-account', async (req, res) => {
   const prevTt = integration.active_ad_account;
   const ttChanged = !(prevTt && String(prevTt.account_id) === active_ad_account.account_id);
   const ttUpdate = ttChanged ? { active_ad_account, active_identity: null } : { active_ad_account };
-  const { error } = await supabaseAdmin
-    .from('integrations')
-    .update(ttUpdate)
-    .eq('user_id', user.id)
-    .eq('provider', 'tiktok_ads');
+  const { error } = await adConnections.update(user, 'tiktok_ads', ttUpdate);
 
   if (error) {
     console.error('[TikTok ActiveAccount] DB error:', error.message);
@@ -9348,11 +9446,7 @@ app.post('/api/tiktok/active-identity', async (req, res) => {
     display_name:  String(match.display_name || match.identity_id),
   };
 
-  const { error } = await supabaseAdmin
-    .from('integrations')
-    .update({ active_identity })
-    .eq('user_id', user.id)
-    .eq('provider', 'tiktok_ads');
+  const { error } = await adConnections.update(user, 'tiktok_ads', { active_identity });
 
   if (error) {
     console.error('[TikTok ActiveIdentity] DB error:', error.message);
@@ -9890,12 +9984,7 @@ async function _metaApiDelete(path, accessToken) {
 }
 
 async function _getMetaAccess(user) {
-  const { data: intg, error } = await supabaseAdmin
-    .from('integrations')
-    .select('access_token, token_expiry, active_ad_account, active_page')
-    .eq('user_id', user.id)
-    .eq('provider', 'meta_ads')
-    .maybeSingle();
+  const { data: intg, error } = await adConnections.get(user, 'meta_ads');
 
   if (error || !intg) {
     const e = new Error('Meta Ads not connected'); e.status = 400; throw e;
@@ -9920,6 +10009,7 @@ async function _getMetaAccess(user) {
   return {
     accessToken: intg.access_token,
     accountId,
+    camoAccountId: intg._ad_account_id || null, connectionId: intg._connection_id || null,
     accountName: active.account_name || accountId,
     pageId:      activePage && activePage.page_id ? String(activePage.page_id) : null,
     pageName:    activePage && activePage.page_name ? activePage.page_name : null,
@@ -10182,7 +10272,7 @@ app.get('/api/meta/auth-url', async (req, res) => {
   if (!META_APP_ID || !META_APP_SECRET) {
     return res.status(503).json({ error: 'Meta OAuth not configured on server' });
   }
-  const state = _metaOAuthStates.sign(user.id);
+  const state = _metaOAuthStates.sign(user.id, user._ws && user._ws.id);
   const params = new URLSearchParams({
     client_id:     META_APP_ID,
     redirect_uri:  META_REDIRECT_URI,
@@ -10220,7 +10310,9 @@ app.get('/auth/meta', async (req, res) => {
     return res.redirect(frontendBase + '/app?meta_error=auth_error');
   }
 
-  const state = _metaOAuthStates.sign(userId);
+  const wsForState = await _oauthWorkspace(req, userId);
+  if (!wsForState) return res.redirect(frontendBase + '/app?meta_error=workspace');
+  const state = _metaOAuthStates.sign(userId, wsForState);
 
   const params = new URLSearchParams({
     client_id:     META_APP_ID,
@@ -10338,20 +10430,11 @@ app.get('/auth/meta/callback', async (req, res) => {
   }
 
   // â”€â”€ Step 5: Upsert into Supabase â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-  const { error: dbError } = await supabaseAdmin
-    .from('integrations')
-    .upsert({
-      user_id:           userId,
-      provider:          'meta_ads',
-      meta_user_name:    metaUserName,
-      meta_user_id:      metaUserId,
-      access_token:      accessToken,
-      refresh_token:     null,           // Meta long-lived tokens don't use refresh tokens
-      token_expiry:      tokenExpiry,
-      connected_at:      new Date().toISOString(),
-      meta_ads_accounts: adAccounts,
-      meta_pages:        pages
-    }, { onConflict: 'user_id,provider' });
+  const dbError = await _saveOAuthConnection('meta_ads', stateData, {
+    externalUserId: metaUserId, externalUserName: metaUserName,
+    tokens: { access_token: accessToken, refresh_token: null, token_expiry: tokenExpiry },
+    accounts: adAccounts, meta: { pages },
+  });
 
   if (dbError) {
     console.error('[Meta OAuth] DB upsert error:', dbError.message);
@@ -10368,12 +10451,7 @@ app.get('/api/meta/status', async (req, res) => {
   const user = await getUserFromToken(req);
   if (!user) return res.status(401).json({ error: 'Authentication required' });
 
-  const { data, error } = await supabaseAdmin
-    .from('integrations')
-    .select('meta_user_name, meta_user_id, connected_at, token_expiry, meta_ads_accounts, active_ad_account, meta_pages, active_page')
-    .eq('user_id', user.id)
-    .eq('provider', 'meta_ads')
-    .maybeSingle();
+  const { data, error } = await adConnections.get(user, 'meta_ads');
 
   if (error) return res.status(500).json({ error: 'Database error' });
   if (!data)  return res.json({ connected: false });
@@ -10403,12 +10481,7 @@ app.get('/api/meta/accounts', async (req, res) => {
     const user = await getUserFromToken(req);
     if (!user) return res.status(401).json({ error: 'Authentication required' });
 
-    const { data: intg, error: fetchErr } = await supabaseAdmin
-      .from('integrations')
-      .select('access_token, token_expiry')
-      .eq('user_id', user.id)
-      .eq('provider', 'meta_ads')
-      .maybeSingle();
+    const { data: intg, error: fetchErr } = await adConnections.get(user, 'meta_ads');
 
     if (fetchErr) return res.status(500).json({ error: 'Database error' });
     if (!intg)    return res.status(404).json({ error: 'Meta Ads not connected' });
@@ -10418,10 +10491,7 @@ app.get('/api/meta/accounts', async (req, res) => {
 
     const accounts = await _fetchMetaAdAccounts(intg.access_token);
 
-    await supabaseAdmin.from('integrations')
-      .update({ meta_ads_accounts: accounts })
-      .eq('user_id', user.id)
-      .eq('provider', 'meta_ads');
+    await adConnections.update(user, 'meta_ads', { meta_ads_accounts: accounts });
 
     res.json({ accounts });
   } catch (err) {
@@ -10437,12 +10507,7 @@ app.post('/api/meta/disconnect', async (req, res) => {
 
   // Best-effort permission revocation via Facebook
   try {
-    const { data } = await supabaseAdmin
-      .from('integrations')
-      .select('access_token, meta_user_id')
-      .eq('user_id', user.id)
-      .eq('provider', 'meta_ads')
-      .maybeSingle();
+    const { data } = await adConnections.get(user, 'meta_ads');
     if (data && data.meta_user_id && data.access_token) {
       await fetch(META_GRAPH + '/' + data.meta_user_id + '/permissions', {
         method:  'DELETE',
@@ -10452,11 +10517,7 @@ app.post('/api/meta/disconnect', async (req, res) => {
     }
   } catch (_) {}
 
-  const { error } = await supabaseAdmin
-    .from('integrations')
-    .delete()
-    .eq('user_id', user.id)
-    .eq('provider', 'meta_ads');
+  const { error } = await _disconnectCurrent(user, 'meta_ads');
 
   if (error) return res.status(500).json({ error: 'Database error' });
 
@@ -10477,12 +10538,7 @@ app.post('/api/meta/active-account', async (req, res) => {
     // SECURITY (same rule as Google/TikTok/Pinterest): the id is checked
     // against THIS user's own discovered ad accounts; names come from that
     // stored record, never from the request.
-    const { data: intg, error: fetchErr } = await supabaseAdmin
-      .from('integrations')
-      .select('meta_ads_accounts, active_ad_account, active_page, access_token')
-      .eq('user_id', user.id)
-      .eq('provider', 'meta_ads')
-      .maybeSingle();
+    const { data: intg, error: fetchErr } = await adConnections.get(user, 'meta_ads');
     if (fetchErr) return res.status(500).json({ error: 'Database error' });
     if (!intg) return res.status(404).json({ error: 'Meta Ads not connected' });
     const match = (intg.meta_ads_accounts || []).find(function(a) { return bare(a.account_id) === bare(account_id); });
@@ -10517,11 +10573,7 @@ app.post('/api/meta/active-account', async (req, res) => {
       } catch (e) { console.warn('[Meta ActiveAccount] Page re-check skipped:', e.message); }
     }
 
-    const { error } = await supabaseAdmin
-      .from('integrations')
-      .update(update)
-      .eq('user_id', user.id)
-      .eq('provider', 'meta_ads');
+    const { error } = await adConnections.update(user, 'meta_ads', update);
 
     if (error) {
       console.error('[Meta ActiveAccount] DB error:', error.message);
@@ -10544,9 +10596,9 @@ app.get('/api/meta/pages', async (req, res) => {
     const user = await getUserFromToken(req);
     if (!user) return res.status(401).json({ error: 'Authentication required' });
     const { accessToken, accountId } = await _getMetaAccess(user);
-    const { data: row } = await supabaseAdmin.from('integrations').select('active_page').eq('user_id', user.id).eq('provider', 'meta_ads').maybeSingle();
+    const { data: row } = await adConnections.get(user, 'meta_ads');
     const r = await _metaPagesForAccount(accessToken, accountId);
-    await supabaseAdmin.from('integrations').update({ meta_pages: r.mine }).eq('user_id', user.id).eq('provider', 'meta_ads');
+    await adConnections.update(user, 'meta_ads', { meta_pages: r.mine });
     const ap = row && row.active_page && row.active_page.page_id ? row.active_page : null;
     const missing = !!(ap && !r.pages.some(function(p) { return p.usable && p.page_id === String(ap.page_id); }));
     res.json({ ad_account_id: accountId, business: r.business, basis: r.basis, note: r.note, pages: r.pages, active_page: ap, active_page_missing: missing });
@@ -10572,7 +10624,7 @@ app.post('/api/meta/active-page', async (req, res) => {
     if (!match) return res.status(403).json({ error: 'That Facebook Page isn’t linked to the selected ad account.', code: 'PAGE_NOT_LINKED' });
     if (!match.usable) return res.status(403).json({ error: match.reason || 'Your Meta login can’t advertise for that Page.', code: 'PAGE_NOT_USABLE' });
     const active_page = { page_id: match.page_id, page_name: String(match.page_name || ''), relation: match.relation, ad_account_id: accountId };
-    const { error } = await supabaseAdmin.from('integrations').update({ active_page, meta_pages: r.mine }).eq('user_id', user.id).eq('provider', 'meta_ads');
+    const { error } = await adConnections.update(user, 'meta_ads', { active_page, meta_pages: r.mine });
     if (error) {
       console.error('[Meta ActivePage] DB error:', error.message);
       return res.status(500).json({ error: 'Database error' });
@@ -10630,10 +10682,7 @@ app.post('/api/meta/active-pixel', async (req, res) => {
     const match = ((data && data.data) || []).find(function(p) { return String(p.id) === pixelId; });
     if (!match) return res.status(403).json({ error: 'That Pixel is not available on the selected ad account.', code: 'PIXEL_NOT_ACCESSIBLE' });
     const active_ad_account = Object.assign({}, activeAccount, { pixel: { pixel_id: String(match.id), pixel_name: match.name || String(match.id) } });
-    const { error } = await supabaseAdmin.from('integrations')
-      .update({ active_ad_account })
-      .eq('user_id', user.id)
-      .eq('provider', 'meta_ads');
+    const { error } = await adConnections.update(user, 'meta_ads', { active_ad_account });
     if (error) {
       console.error('[Meta ActivePixel] DB error:', error.message);
       return res.status(500).json({ error: 'Database error' });
@@ -11172,12 +11221,7 @@ app.get('/api/meta/ads', async (req, res) => {
 // Resolve a valid Google Ads access token + active account for a user.
 // Refreshes token if expired. Throws with .status set for HTTP codes.
 async function _getGadsAccess(user) {
-  const { data: intg, error } = await supabaseAdmin
-    .from('integrations')
-    .select('access_token, refresh_token, token_expiry, active_ad_account')
-    .eq('user_id', user.id)
-    .eq('provider', 'google_ads')
-    .maybeSingle();
+  const { data: intg, error } = await adConnections.get(user, 'google_ads');
 
   if (error || !intg) {
     const e = new Error('Google Ads not connected'); e.status = 400; throw e;
@@ -11228,10 +11272,10 @@ async function _getGadsAccess(user) {
       const e = new Error('Google is temporarily unable to refresh this connection' + (rfData && rfData.error ? ' (' + rfData.error + ')' : '')); e.status = 503; throw e;
     }
     accessToken = rfData.access_token;
-    await supabaseAdmin.from('integrations').update({
+    await adConnections.updateConnection(intg._connection_id, {
       access_token: accessToken,
       token_expiry: new Date(Date.now() + (rfData.expires_in || 3600) * 1000).toISOString()
-    }).eq('user_id', user.id).eq('provider', 'google_ads');
+    });
   }
 
   const active = intg.active_ad_account;
@@ -11254,7 +11298,7 @@ async function _getGadsAccess(user) {
 
   console.log('[GadsAccess] customerId:', customerId, '| loginCustomerId:', loginCustomerId, '| via MCC:', !!active.parent_manager_id);
 
-  return { accessToken, customerId, accountName: active.account_name || customerId, loginCustomerId, activeAccount: active };
+  return { accessToken, customerId, accountName: active.account_name || customerId, loginCustomerId, activeAccount: active, camoAccountId: intg._ad_account_id || null, connectionId: intg._connection_id || null };
 }
 
 // Execute a GAQL search query against the Ads API. Returns results[].
@@ -11445,7 +11489,7 @@ app.get('/api/pinterest/auth-url', async (req, res) => {
   if (!PINTEREST_APP_ID || !PINTEREST_APP_SECRET) {
     return res.status(503).json({ error: 'Pinterest OAuth not configured on server' });
   }
-  const state = _pinterestOAuthStates.sign(user.id);
+  const state = _pinterestOAuthStates.sign(user.id, user._ws && user._ws.id);
   const params = new URLSearchParams({
     client_id:     PINTEREST_APP_ID,
     redirect_uri:  PINTEREST_REDIRECT_URI,
@@ -11488,7 +11532,9 @@ app.get('/auth/pinterest', async (req, res) => {
     return res.redirect(frontendBase + '/app?pinterest_error=auth_error');
   }
 
-  const state = _pinterestOAuthStates.sign(userId);
+  const wsForState = await _oauthWorkspace(req, userId);
+  if (!wsForState) return res.redirect(frontendBase + '/app?pinterest_error=workspace');
+  const state = _pinterestOAuthStates.sign(userId, wsForState);
 
   const params = new URLSearchParams({
     client_id:     PINTEREST_APP_ID,
@@ -11612,38 +11658,10 @@ app.get('/auth/pinterest/callback', async (req, res) => {
     return { accounts: [], error: err && err.message ? err.message : 'Unexpected error fetching Pinterest ad accounts' };
   });
 
-  const _integrationRow = {
-    user_id:                      userId,
-    provider:                     'pinterest_ads',
-    access_token:                 tokens.access_token,
-    refresh_token:                tokens.refresh_token || null,
-    token_expiry:                 tokenExpiry,
-    connected_at:                 new Date().toISOString(),
-    pinterest_ads_accounts:       pinAccounts,
-    pinterest_ads_accounts_error: pinDiscoverErr || null
-  };
-  let { error: dbError } = await supabaseAdmin
-    .from('integrations')
-    .upsert(_integrationRow, { onConflict: 'user_id,provider' });
-
-  // pinterest_ads_accounts / pinterest_ads_accounts_error are new columns
-  // (see REQUIRED MIGRATION in the header comment above) that may not
-  // exist yet in every environment â€” retry without whichever optional
-  // field the DB actually rejected rather than failing the whole
-  // connection over it, same opportunistic-column convention Google's
-  // OAuth callback uses. Handles both columns independently (not just
-  // the _error one) so a completely unmigrated environment still saves
-  // a minimal, real, working connection (token + expiry) instead of
-  // failing outright â€” though the discovered ad-account list genuinely
-  // won't persist until the migration is actually run.
-  for (const optionalCol of ['pinterest_ads_accounts_error', 'pinterest_ads_accounts']) {
-    if (dbError && new RegExp(optionalCol).test(dbError.message || '') && optionalCol in _integrationRow) {
-      delete _integrationRow[optionalCol];
-      ({ error: dbError } = await supabaseAdmin
-        .from('integrations')
-        .upsert(_integrationRow, { onConflict: 'user_id,provider' }));
-    }
-  }
+  const dbError = await _saveOAuthConnection('pinterest_ads', stateData, {
+    tokens: { access_token: tokens.access_token, refresh_token: tokens.refresh_token || null, token_expiry: tokenExpiry, scopes: tokens.scope || null },
+    accounts: pinAccounts, discoveryError: pinDiscoverErr || null,
+  });
 
   if (dbError) {
     console.error('[Pinterest OAuth] DB upsert error:', dbError.message);
@@ -11663,12 +11681,7 @@ app.get('/api/pinterest/status', async (req, res) => {
   const user = await getUserFromToken(req);
   if (!user) return res.status(401).json({ error: 'Authentication required' });
 
-  const { data, error } = await supabaseAdmin
-    .from('integrations')
-    .select('*')
-    .eq('user_id', user.id)
-    .eq('provider', 'pinterest_ads')
-    .maybeSingle();
+  const { data, error } = await adConnections.get(user, 'pinterest_ads');
 
   if (error) return res.status(500).json({ error: 'Database error' });
   if (!data)  return res.json({ connected: false });
@@ -11712,17 +11725,9 @@ app.get('/api/pinterest/accounts', async (req, res) => {
     const { accessToken } = await _getPinterestAccess(user, { skipActiveAccountCheck: true });
     const { accounts, error: discoverErr } = await _fetchPinterestAdAccounts(accessToken);
 
-    let { error: dbError } = await supabaseAdmin
-      .from('integrations')
-      .update({ pinterest_ads_accounts: accounts, pinterest_ads_accounts_error: discoverErr || null })
-      .eq('user_id', user.id)
-      .eq('provider', 'pinterest_ads');
+    let { error: dbError } = await adConnections.update(user, 'pinterest_ads', { pinterest_ads_accounts: accounts, pinterest_ads_accounts_error: discoverErr || null });
     if (dbError && /pinterest_ads_accounts_error/.test(dbError.message || '')) {
-      ({ error: dbError } = await supabaseAdmin
-        .from('integrations')
-        .update({ pinterest_ads_accounts: accounts })
-        .eq('user_id', user.id)
-        .eq('provider', 'pinterest_ads'));
+      ({ error: dbError } = await adConnections.update(user, 'pinterest_ads', { pinterest_ads_accounts: accounts }));
     }
     if (dbError) console.error('[Pinterest accounts] DB update error:', dbError.message);
 
@@ -11752,12 +11757,7 @@ app.post('/api/pinterest/active-account', async (req, res) => {
     if (!account_id) return res.status(400).json({ error: 'account_id is required' });
     const requestedId = String(account_id);
 
-    const { data: integration, error: fetchErr } = await supabaseAdmin
-      .from('integrations')
-      .select('pinterest_ads_accounts')
-      .eq('user_id', user.id)
-      .eq('provider', 'pinterest_ads')
-      .maybeSingle();
+    const { data: integration, error: fetchErr } = await adConnections.get(user, 'pinterest_ads');
     if (fetchErr) {
       console.error('[Pinterest ActiveAccount] DB fetch error:', fetchErr.message);
       return res.status(500).json({ error: 'Database error' });
@@ -11778,11 +11778,7 @@ app.post('/api/pinterest/active-account', async (req, res) => {
       currency:     match.currency || null
     };
 
-    const { error } = await supabaseAdmin
-      .from('integrations')
-      .update({ active_ad_account })
-      .eq('user_id', user.id)
-      .eq('provider', 'pinterest_ads');
+    const { error } = await adConnections.update(user, 'pinterest_ads', { active_ad_account });
     if (error) {
       console.error('[Pinterest ActiveAccount] DB error:', error.message);
       return res.status(500).json({ error: 'Database error' });
@@ -11801,12 +11797,7 @@ app.post('/api/pinterest/disconnect', async (req, res) => {
   if (!user) return res.status(401).json({ error: 'Authentication required' });
 
   try {
-    const { data } = await supabaseAdmin
-      .from('integrations')
-      .select('access_token')
-      .eq('user_id', user.id)
-      .eq('provider', 'pinterest_ads')
-      .maybeSingle();
+    const { data } = await adConnections.get(user, 'pinterest_ads');
     if (data && data.access_token) {
       // Best-effort â€” Pinterest's revoke endpoint is known to be flaky for
       // some accounts; a failure here must never block the actual
@@ -11820,11 +11811,7 @@ app.post('/api/pinterest/disconnect', async (req, res) => {
     }
   } catch (_) {}
 
-  const { error } = await supabaseAdmin
-    .from('integrations')
-    .delete()
-    .eq('user_id', user.id)
-    .eq('provider', 'pinterest_ads');
+  const { error } = await _disconnectCurrent(user, 'pinterest_ads');
 
   if (error) return res.status(500).json({ error: 'Database error' });
 
@@ -11840,12 +11827,7 @@ app.post('/api/pinterest/disconnect', async (req, res) => {
 // token (e.g. re-listing ad accounts before one has been chosen yet).
 async function _getPinterestAccess(user, opts) {
   opts = opts || {};
-  const { data: intg, error } = await supabaseAdmin
-    .from('integrations')
-    .select('access_token, refresh_token, token_expiry, active_ad_account')
-    .eq('user_id', user.id)
-    .eq('provider', 'pinterest_ads')
-    .maybeSingle();
+  const { data: intg, error } = await adConnections.get(user, 'pinterest_ads');
 
   if (error || !intg) {
     const e = new Error('Pinterest Ads not connected'); e.status = 400; throw e;
@@ -11867,14 +11849,14 @@ async function _getPinterestAccess(user, opts) {
       const e = new Error('Token refresh failed â€” reconnect Pinterest Ads'); e.status = 401; throw e;
     }
     accessToken = rfData.access_token;
-    await supabaseAdmin.from('integrations').update({
+    await adConnections.updateConnection(intg._connection_id, {
       access_token:  accessToken,
       // A refreshed response only sometimes includes a new refresh_token
       // (continuous-refresh tokens are commonly reused) â€” never overwrite
       // a real stored refresh_token with an absent one.
       refresh_token: rfData.refresh_token || intg.refresh_token,
       token_expiry:  new Date(Date.now() + (rfData.expires_in || 2592000) * 1000).toISOString()
-    }).eq('user_id', user.id).eq('provider', 'pinterest_ads');
+    });
   }
 
   if (opts.skipActiveAccountCheck) return { accessToken };
@@ -11884,7 +11866,7 @@ async function _getPinterestAccess(user, opts) {
     const e = new Error('No active Pinterest Ads account selected â€” go to Integrations and choose an account.'); e.status = 400; throw e;
   }
 
-  return { accessToken, adAccountId: active.account_id, accountName: active.account_name || active.account_id, activeAccount: active };
+  return { accessToken, adAccountId: active.account_id, accountName: active.account_name || active.account_id, activeAccount: active, camoAccountId: intg._ad_account_id || null, connectionId: intg._connection_id || null };
 }
 
 // Classifies a Pinterest API error response into an HTTP status the
@@ -12248,8 +12230,8 @@ setInterval(function() {
   const now = Date.now();
   for (const [k, v] of _snapchatOAuthStates.entries()) if (v.expires < now) _snapchatOAuthStates.delete(k);
 }, 5 * 60 * 1000).unref();
-function _snapNewState(userId) {
-  const state = _snapchatOAuthStates.sign(userId);
+function _snapNewState(userId, workspaceId) {
+  const state = _snapchatOAuthStates.sign(userId, workspaceId || null);
   return state;
 }
 // Callback bookkeeping for diagnosis (memory only, 15 minutes): states that
@@ -12276,9 +12258,8 @@ function _snapError(res, where, err) {
 const _SNAP_OPTIONAL = ['snapchat_ads_accounts_error', 'snapchat_ads_accounts'];
 async function _snapWrite(op, row, userId) {
   const r = Object.assign({}, row);
-  const run = () => op === 'upsert'
-    ? supabaseAdmin.from('integrations').upsert(r, { onConflict: 'user_id,provider' })
-    : supabaseAdmin.from('integrations').update(r).eq('user_id', userId).eq('provider', SNAP.PROVIDER);
+  // Only updates remain (the OAuth callback saves through adConnections).
+  const run = () => adConnections.update({ id: userId }, SNAP.PROVIDER, r);
   let { error } = await run();
   // Retry without whichever optional column the database names (exact name:
   // 'snapchat_ads_accounts' must not match 'snapchat_ads_accounts_error').
@@ -12297,7 +12278,7 @@ app.get('/api/snapchat/auth-url', async (req, res) => {
   if (!user) return res.status(401).json({ error: 'Authentication required' });
   const cfg = _snapCfg();
   if (!cfg.configured) return res.status(503).json({ error: 'Snapchat Ads is not configured on the server yet.', code: 'NOT_CONFIGURED' });
-  res.json({ url: SNAP.authorizeUrl(cfg, _snapNewState(user.id)) });
+  res.json({ url: SNAP.authorizeUrl(cfg, _snapNewState(user.id, user._ws && user._ws.id)) });
 });
 
 // GET /auth/snapchat?token=<Supabase JWT> — server-side redirect to the
@@ -12317,7 +12298,9 @@ app.get('/auth/snapchat', async (req, res) => {
     console.error('[Snapchat OAuth] token validation failed:', err.message);
     return res.redirect(FRONTEND_URL + '/app?snapchat_error=auth_error');
   }
-  res.redirect(SNAP.authorizeUrl(cfg, _snapNewState(userId)));
+  const wsForState = await _oauthWorkspace(req, userId);
+  if (!wsForState) return res.redirect(FRONTEND_URL + '/app?snapchat_error=workspace');
+  res.redirect(SNAP.authorizeUrl(cfg, _snapNewState(userId, wsForState)));
 });
 
 // GET /auth/snapchat/callback — code → tokens → ad accounts → saved for the
@@ -12385,19 +12368,12 @@ app.get('/auth/snapchat/callback', async (req, res) => {
   }
   const disc = await SNAP.discoverAccounts(tokens.accessToken);
 
-  // Reconnecting keeps the selected ad account only if this Snapchat user
-  // can still reach it.
-  const { data: prev } = await supabaseAdmin.from('integrations').select('active_ad_account').eq('user_id', st.userId).eq('provider', SNAP.PROVIDER).maybeSingle().then((r) => r, () => ({ data: null }));
-  const row = {
-    user_id: st.userId, provider: SNAP.PROVIDER,
-    access_token: tokens.accessToken, refresh_token: tokens.refreshToken,
-    token_expiry: new Date(Date.now() + tokens.expiresIn * 1000).toISOString(),
-    connected_at: new Date().toISOString(),
-    snapchat_ads_accounts: disc.accounts, snapchat_ads_accounts_error: disc.error || null,
-  };
-  const keep = prev && prev.active_ad_account && disc.accounts.some((a) => a.id === String(prev.active_ad_account.account_id));
-  if (!keep) row.active_ad_account = disc.accounts.length === 1 ? _snapActive(disc.accounts[0], null) : null;
-  const dbErr = await _snapWrite('upsert', row);
+  // The login is saved with its ad accounts; a workspace's chosen account
+  // (and its public profile) stays as long as it is linked there.
+  const dbErr = await _saveOAuthConnection(SNAP.PROVIDER, st, {
+    tokens: { access_token: tokens.accessToken, refresh_token: tokens.refreshToken, token_expiry: new Date(Date.now() + tokens.expiresIn * 1000).toISOString() },
+    accounts: disc.accounts, discoveryError: disc.error || null,
+  });
   if (dbErr) { console.error('[Snapchat OAuth] DB upsert error:', dbErr.message); return back('snapchat_error=db'); }
   console.log('[Snapchat OAuth] connected | user:', st.userId, '| ad accounts:', disc.accounts.length, disc.error ? '| discovery failed' : '');
   onboarding.recordEvent({ name: 'advertising_account_connection_completed', userId: st.userId, props: { channel: 'snapchat' } });
@@ -12426,18 +12402,18 @@ app.get('/api/snapchat/config-check', async (req, res) => {
   res.json(Object.assign({ configured: cfg.configured, redirectUri: cfg.redirectUri, checkedAt: new Date(_snapConfigCheck.at).toISOString() }, _snapConfigCheck.result));
 });
 
-// One refresh per user at a time (two requests must not race to refresh).
+// One refresh per login at a time (two requests must not race to refresh).
 const _snapRefreshing = new Map();
-async function _snapRefresh(userId, refreshToken) {
-  if (_snapRefreshing.has(userId)) return _snapRefreshing.get(userId);
+async function _snapRefresh(connectionId, refreshToken) {
+  if (_snapRefreshing.has(connectionId)) return _snapRefreshing.get(connectionId);
   const p = (async () => {
     const t = await SNAP.refreshAccessToken(_snapCfg(), refreshToken);
     const upd = { access_token: t.accessToken, token_expiry: new Date(Date.now() + t.expiresIn * 1000).toISOString() };
     if (t.refreshToken) upd.refresh_token = t.refreshToken; // keep the stored one when none is returned
-    await supabaseAdmin.from('integrations').update(upd).eq('user_id', userId).eq('provider', SNAP.PROVIDER);
+    await adConnections.updateConnection(connectionId, upd);
     return t.accessToken;
-  })().finally(() => _snapRefreshing.delete(userId));
-  _snapRefreshing.set(userId, p);
+  })().finally(() => _snapRefreshing.delete(connectionId));
+  _snapRefreshing.set(connectionId, p);
   return p;
 }
 
@@ -12446,14 +12422,12 @@ async function _snapRefresh(userId, refreshToken) {
 async function _getSnapchatAccess(user, opts) {
   opts = opts || {};
   if (!_snapCfg().configured) throw Object.assign(new Error('Snapchat Ads is not configured on the server yet.'), { status: 503, code: 'NOT_CONFIGURED' });
-  const { data: intg, error } = await supabaseAdmin.from('integrations')
-    .select('access_token, refresh_token, token_expiry, active_ad_account')
-    .eq('user_id', user.id).eq('provider', SNAP.PROVIDER).maybeSingle();
+  const { data: intg, error } = await adConnections.get(user, SNAP.PROVIDER);
   if (error || !intg) throw Object.assign(new Error('Snapchat Ads not connected'), { status: 400, code: 'NOT_CONNECTED' });
   let accessToken = intg.access_token;
   const refresh = async () => {
     if (!intg.refresh_token) throw Object.assign(new Error('Snapchat access expired — reconnect Snapchat Ads.'), { status: 401, code: 'RECONNECT_REQUIRED' });
-    try { accessToken = await _snapRefresh(user.id, intg.refresh_token); }
+    try { accessToken = await _snapRefresh(intg._connection_id, intg.refresh_token); }
     catch (e) { throw Object.assign(new Error('Snapchat access could not be renewed — reconnect Snapchat Ads.'), { status: 401, code: 'RECONNECT_REQUIRED' }); }
     return accessToken;
   };
@@ -12470,6 +12444,7 @@ async function _getSnapchatAccess(user, opts) {
   return Object.assign(out, {
     adAccountId: String(a.account_id), accountName: a.account_name || String(a.account_id), currency: a.currency || null,
     timezone: a.timezone || null, organizationId: a.organization_id || null, profileId: a.profile_id || null, activeAccount: a,
+    camoAccountId: intg._ad_account_id || null, connectionId: intg._connection_id || null,
   });
 }
 // A token-bound client for the shared SNAP helpers (they take a token string).
@@ -12482,7 +12457,7 @@ app.get('/api/snapchat/status', async (req, res) => {
   const user = await getUserFromToken(req);
   if (!user) return res.status(401).json({ error: 'Authentication required' });
   const cfg = _snapCfg();
-  const { data, error } = await supabaseAdmin.from('integrations').select('*').eq('user_id', user.id).eq('provider', SNAP.PROVIDER).maybeSingle();
+  const { data, error } = await adConnections.get(user, SNAP.PROVIDER);
   if (error) return res.status(500).json({ error: 'Database error' });
   if (!data) return res.json({ connected: false, configured: cfg.configured });
   const status = !data.refresh_token && data.token_expiry && new Date(data.token_expiry) < new Date() ? 'disconnected' : 'connected';
@@ -12540,7 +12515,7 @@ app.post('/api/snapchat/active-account', async (req, res) => {
       console.warn('[Snapchat ActiveAccount] rejected id not accessible | user:', user.id);
       return res.status(403).json({ error: 'That ad account is not accessible with your connected Snapchat login.', code: 'ACCOUNT_NOT_ACCESSIBLE' });
     }
-    const { data: cur } = await supabaseAdmin.from('integrations').select('active_ad_account').eq('user_id', user.id).eq('provider', SNAP.PROVIDER).maybeSingle();
+    const { data: cur } = await adConnections.get(user, SNAP.PROVIDER);
     // A Public Profile belongs to an organization: keep it only within the same one.
     const prevProfile = cur && cur.active_ad_account && cur.active_ad_account.organization_id === match.organization_id ? cur.active_ad_account.profile_id : null;
     const active = _snapActive(match, prevProfile);
@@ -12562,7 +12537,7 @@ app.post('/api/snapchat/public-profile', async (req, res) => {
     if (!user) return res.status(401).json({ error: 'Authentication required' });
     const raw = String((req.body && req.body.profile_id) || '').trim();
     if (raw && !_SNAP_UUID.test(raw)) return res.status(400).json({ error: 'That isn’t a Snapchat Public Profile ID. It looks like 1a2b3c4d-…, and you find it in Snap Business Manager → Public Profiles.', code: 'PROFILE_ID_INVALID' });
-    const { data } = await supabaseAdmin.from('integrations').select('active_ad_account').eq('user_id', user.id).eq('provider', SNAP.PROVIDER).maybeSingle();
+    const { data } = await adConnections.get(user, SNAP.PROVIDER);
     if (!data) return res.status(404).json({ error: 'Snapchat Ads not connected', code: 'NOT_CONNECTED' });
     if (!data.active_ad_account || !data.active_ad_account.account_id) return res.status(400).json({ error: 'Choose a Snapchat ad account first.', code: 'NO_ACTIVE_ACCOUNT' });
     const active = Object.assign({}, data.active_ad_account, { profile_id: raw ? raw.toLowerCase() : null });
@@ -12578,7 +12553,7 @@ app.post('/api/snapchat/public-profile', async (req, res) => {
 app.post('/api/snapchat/disconnect', async (req, res) => {
   const user = await getUserFromToken(req);
   if (!user) return res.status(401).json({ error: 'Authentication required' });
-  const { error } = await supabaseAdmin.from('integrations').delete().eq('user_id', user.id).eq('provider', SNAP.PROVIDER);
+  const { error } = await _disconnectCurrent(user, SNAP.PROVIDER);
   if (error) return res.status(500).json({ error: 'Database error' });
   _snapchatOAuthStates.forEach((v, k) => { if (v.userId === user.id) _snapchatOAuthStates.delete(k); });
   console.log('[Snapchat OAuth] disconnected | user:', user.id);
@@ -12935,13 +12910,13 @@ const { withSetupLock } = require('./services/setupLocks');
 const SETUP_VERIFY_TTL_MS = 5 * 60 * 1000;
 const _setupVerifyCache = new Map(); // `${userId}:${platform}` -> { checked, ok, detail, lastVerifiedAt, expiresAt }
 function _getSetupVerifyCache(userId, platform) {
-  const entry = _setupVerifyCache.get(userId + ':' + platform);
+  const entry = _setupVerifyCache.get(userId + ':' + _wsKey() + ':' + platform);
   if (!entry || entry.expiresAt < Date.now()) return null;
   return { checked: true, ok: entry.ok, detail: entry.detail, lastVerifiedAt: entry.lastVerifiedAt };
 }
 function _setSetupVerifyCache(userId, platform, ok, detail) {
   const lastVerifiedAt = new Date().toISOString();
-  _setupVerifyCache.set(userId + ':' + platform, { ok, detail, lastVerifiedAt, expiresAt: Date.now() + SETUP_VERIFY_TTL_MS });
+  _setupVerifyCache.set(userId + ':' + _wsKey() + ':' + platform, { ok, detail, lastVerifiedAt, expiresAt: Date.now() + SETUP_VERIFY_TTL_MS });
   return lastVerifiedAt;
 }
 
@@ -13106,7 +13081,7 @@ app.get('/api/setup/meta/businesses', async (req, res) => {
   if (!user) return res.status(401).json({ error: 'Authentication required' });
   try {
     const { accessToken } = await _getMetaAccess(user).catch(async () => {
-      const { data: intg } = await supabaseAdmin.from('integrations').select('access_token, token_expiry').eq('user_id', user.id).eq('provider', 'meta_ads').maybeSingle();
+      const { data: intg } = await adConnections.get(user, 'meta_ads');
       if (!intg) { const e = new setupErrors.SetupError(setupErrors.CODE.AUTH_REQUIRED); throw e; }
       return { accessToken: intg.access_token };
     });
@@ -13182,7 +13157,7 @@ app.post('/api/setup/tiktok/advertiser-account', async (req, res) => {
   if (!bcId || !name) return res.status(400).json({ error: 'A Business Center and account name are required.', code: setupErrors.CODE.INVALID_CONFIGURATION });
   try {
     const result = await withSetupLock('tiktok-advertiser:' + user.id, async () => {
-      const { data: intg } = await supabaseAdmin.from('integrations').select('access_token, refresh_token, token_expiry').eq('user_id', user.id).eq('provider', 'tiktok_ads').maybeSingle();
+      const { data: intg } = await adConnections.get(user, 'tiktok_ads');
       if (!intg) { const e = new setupErrors.SetupError(setupErrors.CODE.AUTH_REQUIRED); throw e; }
       const { accessToken } = await _getTikTokAccess(user).catch(async (accessErr) => {
         // _getTikTokAccess also requires an active_ad_account, which is
@@ -13190,7 +13165,7 @@ app.post('/api/setup/tiktok/advertiser-account', async (req, res) => {
         // to a bare token+refresh resolve for this one route only.
         if (intg.token_expiry && new Date(intg.token_expiry) < new Date()) {
           if (!intg.refresh_token) throw accessErr;
-          return { accessToken: await _refreshTikTokToken(user.id, intg.refresh_token) };
+          return { accessToken: await _refreshTikTokToken(intg._connection_id, intg.refresh_token) };
         }
         return { accessToken: intg.access_token };
       });
@@ -15379,9 +15354,7 @@ function _rangeForDays(days) {
 }
 
 async function _gatherPlatformIntelligence(user, days) {
-  const { data: rows } = await supabaseAdmin
-    .from('integrations').select('provider').eq('user_id', user.id).in('provider', ['google_ads', 'meta_ads']);
-  const providers = new Set((rows || []).map(r => r.provider));
+  const providers = await adConnections.providersFor(user).catch(() => new Set());
   const hasGoogle = providers.has('google_ads');
   const hasMeta   = providers.has('meta_ads');
   const platforms = {};
@@ -15675,6 +15648,144 @@ async function _getBrandCore(userId) {
 }
 
 // â”€â”€ Business Profile (one row per user) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Brand identity of the current workspace (2026-12) ─────────────────
+// Was read/written by the browser straight from brand_cores (one row per
+// account); each workspace now has its own, through the backend.
+app.get('/api/brand-core', async (req, res) => {
+  const user = await getUserFromToken(req);
+  if (!user) return res.status(401).json({ error: 'Authentication required' });
+  try {
+    const { data, error } = await supabaseAdmin.from('brand_cores').select('brand_data').eq('user_id', user.id).maybeSingle();
+    if (error) throw error;
+    res.set('Cache-Control', 'no-store');
+    res.json({ brandCore: (data && data.brand_data) || null });
+  } catch (err) { console.error('[brand-core GET]', err.message); res.status(500).json({ error: 'Could not load the brand identity.' }); }
+});
+app.put('/api/brand-core', async (req, res) => {
+  const user = await getUserFromToken(req);
+  if (!user) return res.status(401).json({ error: 'Authentication required' });
+  const bc = req.body && req.body.brandCore;
+  if (!bc || typeof bc !== 'object' || Array.isArray(bc)) return res.status(400).json({ error: 'brandCore is required.' });
+  if (JSON.stringify(bc).length > 400000) return res.status(413).json({ error: 'This brand identity is too large to save.' });
+  try {
+    const { error } = await supabaseAdmin.from('brand_cores').upsert({ user_id: user.id, brand_data: bc }, { onConflict: 'user_id' });
+    if (error) throw error;
+    res.json({ ok: true });
+  } catch (err) { console.error('[brand-core PUT]', err.message); res.status(500).json({ error: 'Could not save the brand identity.' }); }
+});
+app.delete('/api/brand-core', async (req, res) => {
+  const user = await getUserFromToken(req);
+  if (!user) return res.status(401).json({ error: 'Authentication required' });
+  try {
+    const { error } = await supabaseAdmin.from('brand_cores').delete().eq('user_id', user.id);
+    if (error) throw error;
+    res.json({ ok: true });
+  } catch (err) { console.error('[brand-core DELETE]', err.message); res.status(500).json({ error: 'Could not delete the brand identity.' }); }
+});
+
+// ── Workspaces (2026-12) ──────────────────────────────────────────────
+function _wsError(res, err, where) {
+  if (err instanceof workspaces.WorkspaceError || err instanceof adConnections.AccountError) {
+    return res.status(err.status).json({ error: err.message, code: err.code, accounts: err.accounts || undefined });
+  }
+  console.error('[workspaces/' + where + ']', err && (err.code || err.message));
+  return res.status(500).json({ error: 'Something went wrong. Nothing was changed — please try again.' });
+}
+async function _wsUser(req, res) {
+  const user = await getUserFromToken(req);
+  if (!user) { res.status(401).json({ error: 'Authentication required' }); return null; }
+  res.set('Cache-Control', 'no-store');
+  return user;
+}
+app.get('/api/workspaces', async (req, res) => {
+  const user = await _wsUser(req, res); if (!user) return;
+  try { res.json({ workspaces: await workspaces.list(user.id), current: user._ws ? user._ws.id : null }); }
+  catch (err) { _wsError(res, err, 'list'); }
+});
+app.post('/api/workspaces', async (req, res) => {
+  const user = await _wsUser(req, res); if (!user) return;
+  try { res.status(201).json({ workspace: await workspaces.create(user.id, req.body || {}) }); }
+  catch (err) { _wsError(res, err, 'create'); }
+});
+app.patch('/api/workspaces/:id', async (req, res) => {
+  const user = await _wsUser(req, res); if (!user) return;
+  try { res.json({ workspace: await workspaces.rename(user.id, req.params.id, req.body || {}) }); }
+  catch (err) { _wsError(res, err, 'rename'); }
+});
+app.delete('/api/workspaces/:id', async (req, res) => {
+  const user = await _wsUser(req, res); if (!user) return;
+  try { res.json(await workspaces.archive(user.id, req.params.id)); }
+  catch (err) { _wsError(res, err, 'archive'); }
+});
+app.get('/api/workspaces/:id/members', async (req, res) => {
+  const user = await _wsUser(req, res); if (!user) return;
+  try { res.json({ members: await workspaces.members(user.id, req.params.id) }); }
+  catch (err) { _wsError(res, err, 'members'); }
+});
+app.post('/api/workspaces/:id/members', async (req, res) => {
+  const user = await _wsUser(req, res); if (!user) return;
+  try { res.status(201).json({ member: await workspaces.addMember(user.id, req.params.id, req.body || {}) }); }
+  catch (err) { _wsError(res, err, 'member-add'); }
+});
+app.patch('/api/workspaces/:id/members/:userId', async (req, res) => {
+  const user = await _wsUser(req, res); if (!user) return;
+  try { res.json({ member: await workspaces.setRole(user.id, req.params.id, req.params.userId, req.body || {}) }); }
+  catch (err) { _wsError(res, err, 'member-role'); }
+});
+app.delete('/api/workspaces/:id/members/:userId', async (req, res) => {
+  const user = await _wsUser(req, res); if (!user) return;
+  try { res.json(await workspaces.removeMember(user.id, req.params.id, req.params.userId)); }
+  catch (err) { _wsError(res, err, 'member-remove'); }
+});
+
+// ── Accounts: logins, ad accounts, workspace links (2026-12) ──────────
+// Everything for the CURRENT workspace (X-Workspace-Id). Changing which
+// accounts a workspace uses needs owner/editor (viewers are stopped by the
+// workspace middleware).
+app.get('/api/accounts', async (req, res) => {
+  const user = await _wsUser(req, res); if (!user) return;
+  try {
+    const mine = await workspaces.list(user.id);
+    const out = await adConnections.overview(user, user._ws.id, mine);
+    res.json(Object.assign({ workspace: mine.find((w) => w.id === user._ws.id) || { id: user._ws.id, role: user._ws.role }, platforms: adConnections.PROVIDERS.map((p) => ({ provider: p, platform: adConnections.shortOf(p), label: adConnections.LABEL[p] })) }, out));
+  } catch (err) { _wsError(res, err, 'accounts'); }
+});
+// Add one of my ad accounts to the current workspace: { adAccountId, makeDefault? }
+app.post('/api/accounts/link', async (req, res) => {
+  const user = await _wsUser(req, res); if (!user) return;
+  const b = req.body || {};
+  if (!b.adAccountId) return res.status(400).json({ error: 'adAccountId is required.' });
+  try { await adConnections.link(user, user._ws.id, String(b.adAccountId), { makeDefault: !!b.makeDefault }); res.json({ ok: true }); }
+  catch (err) { _wsError(res, err, 'link'); }
+});
+app.post('/api/accounts/unlink', async (req, res) => {
+  const user = await _wsUser(req, res); if (!user) return;
+  const b = req.body || {};
+  if (!b.adAccountId) return res.status(400).json({ error: 'adAccountId is required.' });
+  try { await adConnections.unlink(user._ws.id, String(b.adAccountId)); res.json({ ok: true }); }
+  catch (err) { _wsError(res, err, 'unlink'); }
+});
+app.post('/api/accounts/default', async (req, res) => {
+  const user = await _wsUser(req, res); if (!user) return;
+  const b = req.body || {};
+  if (!b.adAccountId) return res.status(400).json({ error: 'adAccountId is required.' });
+  try { await adConnections.setDefault(user._ws.id, String(b.adAccountId)); res.json({ ok: true }); }
+  catch (err) { _wsError(res, err, 'default'); }
+});
+// Disconnect one login (tokens removed; its accounts stay listed so campaigns
+// keep their account — reconnect the same login to use them again).
+app.post('/api/accounts/connections/:id/disconnect', async (req, res) => {
+  const user = await _wsUser(req, res); if (!user) return;
+  try { await adConnections.disconnect(user, req.params.id); res.json({ ok: true }); }
+  catch (err) { _wsError(res, err, 'disconnect'); }
+});
+// Remove a login and its accounts from CAMO entirely.
+app.delete('/api/accounts/connections/:id', async (req, res) => {
+  const user = await _wsUser(req, res); if (!user) return;
+  try { await adConnections.remove(user, req.params.id); res.json({ ok: true }); }
+  catch (err) { _wsError(res, err, 'remove'); }
+});
+
 app.get('/api/business/profile', async (req, res) => {
   try {
     const user = await getUserFromToken(req);
@@ -16201,11 +16312,30 @@ app.get('/api/onboarding/recovery', async (req, res) => {
 });
 app.post('/api/onboarding/recovery', async (req, res) => {
   const user = await _flowUser(req, res, 'recovery-start', 6); if (!user) return;
+  // A client workspace's first marketing plan (2026-12 workspaces) is a new
+  // plan for the account: it costs what a new plan costs, refunded when it
+  // can't be started. The account's own (default) workspace keeps the free
+  // recovery it always had.
+  let reservation = null;
   try {
     const ctx = await _recoveryCtx(user.id);
+    if (user._ws && !user._ws.isDefault) {
+      const st = await onboardingFlow.recoveryState(user.id, ctx);
+      if (st.available) {
+        try { reservation = await creditManager.reserveCredits(user, 'plan_generation'); }
+        catch (err) {
+          if (err instanceof creditManager.InsufficientCreditsError) return res.status(402).json({ error: 'You don’t have enough credits for a new plan. Nothing was charged.', code: 'CREDITS_EXHAUSTED', balance: err.balance });
+          return res.status(503).json({ error: 'Could not verify credits right now. Nothing was charged — please try again.', code: 'CREDIT_CHECK_FAILED' });
+        }
+      }
+    }
     await onboardingFlow.recover(user.id, ctx, req.body || {});
+    if (reservation) { creditManager.finalizeCreditLog(reservation, 'plan_generation', { provider: 'aiml', success: true, route: req.path }).catch(() => {}); reservation = null; }
     res.status(202).json(await onboardingFlow.getPlan(user.id, ctx.profile));
-  } catch (err) { _flowError(res, 'recovery POST', err); }
+  } catch (err) {
+    if (reservation) await creditManager.refundCredits(reservation).catch(() => {});
+    _flowError(res, 'recovery POST', err);
+  }
 });
 
 // Progress steps from the plan's roadmap (Control Center → Progress), and
@@ -16569,7 +16699,7 @@ app.post('/api/email/preferences/offers-invite/dismiss', async (req, res) => {
 // The steps live in services/accountDeletion.js (also used by the cleanup
 // job below and scripts/delete-account.js): Stripe → files → data → the
 // sign-in account (email released, soft-deleted) → check the address is free.
-function _deletionDeps() { return { db: supabaseAdmin, stripe, storage: supabaseAdmin.storage, bucket: MANUAL_CREATIVE_BUCKET }; }
+function _deletionDeps() { return { db: supabaseAdmin, stripe, storage: supabaseAdmin.storage, bucket: MANUAL_CREATIVE_BUCKET, workspaces }; }
 async function _deleteAccount(userId) {
   return require('./services/accountDeletion').deleteAccount(_deletionDeps(), userId);
 }
@@ -17432,12 +17562,7 @@ app.get('/api/google/diag', async (req, res) => {
     const user = await getUserFromToken(req);
     if (!user) return res.status(401).json({ error: 'Authentication required' });
 
-    const { data, error } = await supabaseAdmin
-      .from('integrations')
-      .select('google_email, token_expiry, refresh_token, google_ads_accounts')
-      .eq('user_id', user.id)
-      .eq('provider', 'google_ads')
-      .maybeSingle();
+    const { data, error } = await adConnections.get(user, 'google_ads');
 
     res.json({
       dev_token_set:        !!GOOGLE_ADS_DEVELOPER_TOKEN,
@@ -17518,6 +17643,8 @@ app.use(function(err, req, res, _next) {
   try { rawGadsError = err.gadsRawBody ? JSON.parse(err.gadsRawBody) : null; } catch (_) {}
   res.status(err.status || 500).json({
     error:          err.message   || 'Internal server error',
+    code:           err.code && typeof err.code === 'string' ? err.code : null,
+    accounts:       err.accounts || undefined,
     gads_status:    err.gadsStatus     || null,
     gads_codes:     err.gadsErrorCodes || null,
     triggers:       err.gadsTriggers   || null,
@@ -18069,6 +18196,7 @@ function _ruleMetricValue(c, metric) {
 // together; these are small enough (one mutation call each) that a little
 // duplication is the safer trade for code that moves real ad spend.
 async function _execSetCampaignStatus(user, platform, campaignId, pause) {
+  await _targetCampaign(platform, campaignId);
   if (platform === 'google') {
     const { accessToken, customerId, loginCustomerId } = await _getGadsAccess(user);
     await _gadsMutate(accessToken, customerId, 'campaigns', [{
@@ -18100,6 +18228,7 @@ async function _execFetchGoogleBudget(customerId, loginCustomerId, accessToken, 
 }
 
 async function _execSetCampaignBudget(user, platform, campaignId, newDailyBudget) {
+  await _targetCampaign(platform, campaignId);
   if (platform === 'google') {
     const { accessToken, customerId, loginCustomerId } = await _getGadsAccess(user);
     const { resourceName } = await _execFetchGoogleBudget(customerId, loginCustomerId, accessToken, campaignId);
@@ -18370,7 +18499,7 @@ const _analysisInflight = new Map();
 async function getOrRefreshAnalysis(user, platform, range, opts) {
   // Concurrent callers (several dashboard endpoints load at once) share one
   // computation per user/platform/range instead of each running it.
-  const key = [user.id, platform, range || 'LAST_7_DAYS', opts && opts.forceRefresh ? 'force' : '', opts && opts.background ? 'bg' : ''].join('|');
+  const key = [user.id, _wsKey(), platform, range || 'LAST_7_DAYS', opts && opts.forceRefresh ? 'force' : '', opts && opts.background ? 'bg' : ''].join('|');
   if (_analysisInflight.has(key)) return _analysisInflight.get(key);
   const p = _getOrRefreshAnalysis(user, platform, range, opts).finally(() => _analysisInflight.delete(key));
   _analysisInflight.set(key, p);
@@ -18606,19 +18735,25 @@ async function _generateAutopilotTasks(user) {
 }
 
 async function _runIntelligenceMonitoring() {
-  const { data: rows, error } = await supabaseAdmin.from('integrations')
-    .select('user_id, provider').in('provider', ['google_ads', 'meta_ads']);
-  if (error) { console.error('[Monitoring] Could not list connected users:', error.message); return; }
-
-  const byUser = {};
-  (rows || []).forEach(r => { (byUser[r.user_id] = byUser[r.user_id] || new Set()).add(r.provider); });
-
-  const userIds = Object.keys(byUser);
-  console.log(`[Monitoring] Run starting â€” ${userIds.length} connected user(s)`);
-  for (const userId of userIds) {
+  // One pass per WORKSPACE that uses Google/Meta (2026-12): each runs in its
+  // own workspace context, so findings and data never cross workspaces.
+  let wsList;
+  try { wsList = await adConnections.workspacesUsing(['google_ads', 'meta_ads']); }
+  catch (error) { console.error('[Monitoring] Could not list connected workspaces:', error.message); return; }
+  console.log(`[Monitoring] Run starting â€” ${wsList.length} connected workspace(s)`);
+  for (const w of wsList) {
+    try { await WSC.run({ userId: w.userId, workspaceId: w.workspaceId, role: 'owner', isDefault: w.isDefault, ownerUserId: w.userId, system: true }, () => _monitorWorkspace(w)); }
+    catch (err) { console.warn('[Monitoring] workspace', w.workspaceId, 'failed:', err.code || err.message); }
+  }
+  await _archiveStaleLearnings();
+  console.log('[Monitoring] Run complete');
+}
+async function _monitorWorkspace(w) {
+  {
+    const userId = w.userId;
     aiUsage.setJobUser(userId); // [AIUsage] attribution for this user's calls
     const user = { id: userId };
-    const providers = byUser[userId];
+    const providers = w.providers;
 
     // Autopilot only runs its own extra AI calls (recommendations, rule
     // eval, task generation) for Creator/Professional users who have >=1
@@ -18636,8 +18771,6 @@ async function _runIntelligenceMonitoring() {
     if (providers.has('meta_ads'))   analyses.meta   = await _monitorPlatform(user, 'meta', {});
     if (analyses.google && analyses.meta) await _runCrossPlatformLearning(user, analyses);
   }
-  await _archiveStaleLearnings();
-  console.log('[Monitoring] Run complete');
 }
 
 // Every 4 hours â€” frequent enough to feel continuous, light enough to keep
@@ -18713,15 +18846,17 @@ async function getOrGenerateDailyBriefing(user, browserTimezone) {
 // DB-only pass except for the handful of users actually crossing midnight.
 _scheduleBackgroundJob('daily-brief-prewarm', '*/30 * * * *', async () => {
   try {
-    const { data: rows } = await supabaseAdmin.from('integrations').select('user_id').in('provider', ['google_ads', 'meta_ads']);
-    const userIds = [...new Set((rows || []).map(r => r.user_id))];
-    for (const userId of userIds) {
+    // Per workspace (2026-12): each briefing is built from that workspace's data only.
+    const wsList = await adConnections.workspacesUsing(['google_ads', 'meta_ads']);
+    for (const w of wsList) {
+      const userId = w.userId;
       aiUsage.setJobUser(userId);
       try {
         const { data: profile } = await supabaseAdmin.from('profiles').select('timezone').eq('id', userId).maybeSingle();
-        await getOrGenerateDailyBriefing({ id: userId, timezone: profile && profile.timezone });
+        await WSC.run({ userId, workspaceId: w.workspaceId, role: 'owner', isDefault: w.isDefault, ownerUserId: userId, system: true },
+          () => getOrGenerateDailyBriefing({ id: userId, timezone: profile && profile.timezone }));
       } catch (err) {
-        console.warn(`[DailyBrief] pre-warm failed for ${userId}:`, err.message);
+        console.warn(`[DailyBrief] pre-warm failed for ${userId}/${w.workspaceId}:`, err.message);
       }
     }
   } catch (err) {

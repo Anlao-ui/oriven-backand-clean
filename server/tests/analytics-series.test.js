@@ -96,6 +96,8 @@ H.net.handler = async (url) => {
 
   log('\nD. Not connected');
   H.rows('integrations').splice(0, H.rows('integrations').length);
+  // 2026-12 workspaces: connections live in ad_connections (imported from integrations) — disconnect there too.
+  for (const t of ['ad_connections', 'ad_accounts', 'workspace_ad_accounts']) H.rows(t).splice(0, H.rows(t).length);
   r = await get('platform=meta');
   check('D1. a platform that isn’t connected → an error answer (no crash, no figures)', r.status >= 400 && r.status < 600 && !r.body.series, r);
 

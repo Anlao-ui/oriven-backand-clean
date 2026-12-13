@@ -42,7 +42,7 @@ function normalizeRule(row) {
   const ap = row.action_params || {};
   const kind = row.kind || 'rule';
   const r = {
-    id: row.id, userId: row.user_id, name: row.name || 'Automation', kind, platform: row.platform || null,
+    id: row.id, userId: row.user_id, workspaceId: row.workspace_id || null, name: row.name || 'Automation', kind, platform: row.platform || null,
     enabled: !!row.enabled && !row.deleted_at, deleted: !!row.deleted_at, status: row.status || 'active',
     createdAt: row.created_at, updatedAt: row.updated_at || null, lastEvaluatedAt: row.last_evaluated_at || null, lastResult: row.last_result || null,
     charged: !!row.charge, legacy: !row.kind, blocked: null,
@@ -98,6 +98,16 @@ function createEngine(deps) {
   const killed = () => (deps.killSwitch ? !!deps.killSwitch() : false);
   // Launch's activation (services/campaignActivation.js), injected by server.js.
   const activateCampaign = deps.activateCampaign || null;
+  // Workspaces (2026-12), injected by server.js; no-ops in tests that don't set them.
+  //   inWorkspace(row, fn)   run fn in the row's workspace (row.user_id / row.workspace_id)
+  //   useAccount(platform, adAccountId, opts)  which ad account the next platform calls use
+  //   targetCampaign(platform, campaignId, adAccountId)  the campaign's own account (recorded at publish)
+  //   currentAccount(userId, platform)  the CAMO ad account id now in use, or null
+  const inWorkspace = deps.inWorkspace || ((row, fn) => fn());
+  const useAccount = deps.useAccount || (() => {});
+  const targetCampaign = deps.targetCampaign || (async () => {});
+  const currentAccount = deps.currentAccount || (async () => null);
+  const accountOfRule = (r) => (r && r.scope && r.scope.ad_account_id) || null;
   const ACTIVATED_PLATFORMS = ['meta', 'tiktok', 'pinterest', 'snapchat'];
 
   // ── Settings ─────────────────────────────────────────────────────
@@ -188,6 +198,9 @@ function createEngine(deps) {
     if (!adapter) return Object.assign(out, { reason: 'platform_unsupported' });
     const user = { id: a.userId };
     let c;
+    // Always the campaign's own ad account (never whichever is the default now).
+    try { await targetCampaign(a.platform, a.campaignId, a.adAccountId || null); }
+    catch (err) { const k = P.classifyError(err); return Object.assign(out, { reason: err.code === 'CAMPAIGN_ACCOUNT_MISSING' ? 'account_not_connected' : k.kind, error: trunc(err.message || k.message, 300), errorKind: k.kind }); }
     try { c = await adapter.getCampaign(user, a.campaignId); }
     catch (err) { const k = P.classifyError(err); return Object.assign(out, { reason: k.kind, error: trunc(k.message, 300), errorKind: k.kind }); }
     if (!c) return Object.assign(out, { reason: 'campaign_not_found' }); // not in this user's connected account
@@ -311,7 +324,10 @@ function createEngine(deps) {
     // Ownership: the campaigns must exist in the user's connected account,
     // read live (never trust ids from the browser).
     let campaigns = [];
+    let adAccountId = null;
     try {
+      useAccount(b.platform, b.adAccountId || (scope && scope.ad_account_id) || null, { require: true });
+      adAccountId = await currentAccount(userId, b.platform);
       const list = await adapters[b.platform].listCampaigns({ id: userId }, null);
       const by = {}; (list.campaigns || []).forEach((x) => { by[x.id] = x; });
       if (scope.type === 'campaigns') {
@@ -329,10 +345,13 @@ function createEngine(deps) {
       row.currency = (list.account && list.account.currency) || null;
     } catch (e) {
       const k = P.classifyError(e);
-      err(k.kind === 'auth' || k.kind === 'not_connected' ? 'not_connected' : 'platform_unavailable', k.kind === 'auth' || k.kind === 'not_connected' ? `Connect ${P.LABEL[b.platform]} first (or reconnect it).` : `${P.LABEL[b.platform]} didn’t respond. Try again in a moment.`, 'platform');
+      if (e && (e.code === 'ACCOUNT_REQUIRED' || e.code === 'ACCOUNT_NOT_IN_WORKSPACE')) err(e.code === 'ACCOUNT_REQUIRED' ? 'account_required' : 'account_not_in_workspace', e.message, 'account');
+      else err(k.kind === 'auth' || k.kind === 'not_connected' ? 'not_connected' : 'platform_unavailable', k.kind === 'auth' || k.kind === 'not_connected' ? `Connect ${P.LABEL[b.platform]} first (or reconnect it).` : `${P.LABEL[b.platform]} didn’t respond. Try again in a moment.`, 'platform');
     }
     if (errors.length) return { ok: false, errors };
     row.scope = scope.type === 'campaigns' ? { type: 'campaigns', campaign_ids: ids, campaigns } : { type: 'account' };
+    // The ad account this automation works on, kept for good.
+    if (adAccountId) row.scope.ad_account_id = adAccountId;
     return { ok: true, row };
   }
 
@@ -413,7 +432,7 @@ function createEngine(deps) {
     }
     const ex = await claimExecution(Object.assign({}, base, { action: rule.action, status: 'running', idempotency_key: `rule:${rule.id}:${campaign.id}:${rule.action}:${bucket}` }));
     if (!ex) return 'duplicate';
-    const res = await executeAction({ userId, platform: rule.platform, campaignId: campaign.id, action: rule.action, percent: rule.percent, limits: rule.limits, automationId: rule.id });
+    const res = await executeAction({ userId, platform: rule.platform, campaignId: campaign.id, action: rule.action, percent: rule.percent, limits: rule.limits, automationId: rule.id, adAccountId: accountOfRule(rule) });
     await finishExecution(ex.id, { status: res.status, reason: res.reason, error: res.error, previous_value: res.previous, new_value: res.next, campaign_name: res.campaignName || campaign.name, account_id: res.accountId || cand.accountId || null });
     if (res.status !== 'skipped' || /^(budget_not_editable|shared_budget|lifetime_budget|unknown_currency|max_budget_required|no_max_budget)$/.test(res.reason || '')) {
       const d = describe(rule.action, res, campaign.name);
@@ -425,11 +444,14 @@ function createEngine(deps) {
   async function evaluateUser(userId, rules, now) {
     const results = {};
     const byPlatform = {};
-    rules.forEach((r) => { (byPlatform[r.platform] = byPlatform[r.platform] || []).push(r); });
+    // One group per platform AND ad account: each rule reads the account it was made for.
+    rules.forEach((r) => { const k = r.platform + '|' + (accountOfRule(r) || ''); (byPlatform[k] = byPlatform[k] || []).push(r); });
     const cands = [];
-    for (const platform of Object.keys(byPlatform)) {
-      const list = byPlatform[platform];
+    for (const key of Object.keys(byPlatform)) {
+      const list = byPlatform[key];
+      const platform = list[0].platform;
       const adapter = adapters[platform];
+      useAccount(platform, accountOfRule(list[0]));
       const windows = Array.from(new Set(list.map((r) => r.window)));
       const data = {};
       let failure = null;
@@ -459,7 +481,7 @@ function createEngine(deps) {
           if (!mv.ok) { res.skipped[mv.reason] = (res.skipped[mv.reason] || 0) + 1; continue; }
           if (!M.compare(mv.value, r.condition.operator, r.condition.value)) continue;
           res.matched++;
-          cands.push({ rule: r, campaign: c, observed: mv.value, platform, accountId: d.account && d.account.id });
+          cands.push({ rule: r, campaign: c, observed: mv.value, platform, accountId: d.account && d.account.id, adAccountId: accountOfRule(r) });
         }
         results[r.id] = res;
       }
@@ -508,7 +530,12 @@ function createEngine(deps) {
         const { data: leased } = await db.from('automation_settings').update({ eval_lease_until: isoNow(now + 10 * 60e3), eval_lease_by: worker })
           .eq('user_id', userId).or(`eval_lease_until.is.null,eval_lease_until.lt.${leaseIso}`).select('user_id');
         if (!leased || !leased.length) continue;
-        await evaluateUser(userId, byUser[userId], now);
+        // Each workspace's rules run in that workspace (its data, its accounts).
+        const byWs = {};
+        byUser[userId].forEach((r) => { const w = r.workspaceId || ''; (byWs[w] = byWs[w] || []).push(r); });
+        for (const w of Object.keys(byWs)) {
+          await inWorkspace({ user_id: userId, workspace_id: w || null }, () => evaluateUser(userId, byWs[w], now));
+        }
         summary.evaluated++;
         await db.from('automation_settings').update({ rules_eval_at: isoNow(now), eval_lease_until: null, eval_lease_by: null }).eq('user_id', userId);
       } catch (err) { log('[Automations] rules for user failed: ' + err.message); }
@@ -553,7 +580,7 @@ function createEngine(deps) {
     }
     const rule = normalizeRule(ruleRow);
     // Fresh state, fresh budget, current limits — the stored proposal is never trusted.
-    const res = await executeAction({ userId, platform: a.platform, campaignId: a.campaign_id, action: a.action, percent: (a.params && a.params.percent) || rule.percent, limits: rule.limits, automationId: rule.id, requireEnabled: false, allowWhenPausedAll: true });
+    const res = await executeAction({ userId, platform: a.platform, campaignId: a.campaign_id, action: a.action, percent: (a.params && a.params.percent) || rule.percent, limits: rule.limits, automationId: rule.id, requireEnabled: false, allowWhenPausedAll: true, adAccountId: accountOfRule(rule) });
     await db.from('automation_approvals').update({ status: res.status === 'completed' || res.status === 'skipped' || res.status === 'partial' ? 'completed' : 'failed', error: res.status === 'completed' ? null : (res.error || res.reason) }).eq('id', a.id);
     if (a.execution_id) await finishExecution(a.execution_id, { status: res.status, reason: res.reason, error: res.error, previous_value: res.previous, new_value: res.next, mode: 'approval' });
     const d = describe(a.action, res, a.campaign_name);
@@ -627,7 +654,7 @@ function createEngine(deps) {
       await next();
       return 'missed';
     }
-    const res = await executeAction({ userId: job.user_id, platform: job.platform, campaignId: job.campaign_id, action: job.action, automationId: r.id });
+    const res = await executeAction({ userId: job.user_id, platform: job.platform, campaignId: job.campaign_id, action: job.action, automationId: r.id, adAccountId: accountOfRule(r) });
     const transient = res.status === 'failed' && (res.errorKind === 'transient' || res.errorKind === 'rate_limited');
     if (transient && job.attempts < lim.maxRetries) {
       const wait = lim.retryBackoffMinutes[Math.min(job.attempts - 1, lim.retryBackoffMinutes.length - 1)] * 60e3;
@@ -667,7 +694,7 @@ function createEngine(deps) {
       const { data: got } = await db.from('automation_jobs').update({ status: 'running', locked_by: worker, locked_at: isoNow(now), attempts: (j.attempts || 0) + 1, updated_at: isoNow(now) }).eq('id', j.id).eq('status', 'scheduled').select();
       if (!got || !got.length) continue; // another instance took it
       out.claimed++;
-      try { const st = await processJob(Object.assign({}, j, got[0]), now); out.results[st] = (out.results[st] || 0) + 1; }
+      try { const jj = Object.assign({}, j, got[0]); const st = await inWorkspace(jj, () => processJob(jj, now)); out.results[st] = (out.results[st] || 0) + 1; }
       catch (err) {
         log('[Automations] job failed: ' + err.message);
         await db.from('automation_jobs').update({ status: 'failed', error: trunc(P.classifyError(err).message, 300), locked_by: null }).eq('id', j.id);

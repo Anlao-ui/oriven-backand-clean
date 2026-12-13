@@ -89,6 +89,13 @@ async function deleteAccount(deps, userId) {
     if (n) console.log('[Account] Removed', n, 'stored file(s) for', userId);
   } catch (err) { throw fail('STORAGE_DELETE_FAILED', err.message); }
   const { data, error } = await deps.db.rpc('delete_account_data', { p_user_id: userId });
+  // Workspaces (2026-12): the account's own workspaces (their data cascades),
+  // its memberships and its ad-platform logins. After the RPC, so a missing
+  // migration still stops the deletion above first.
+  if (!error && deps.workspaces) {
+    try { await deps.workspaces.deleteAccountData(userId); }
+    catch (err) { throw fail('DELETION_FAILED', 'workspaces: ' + err.message); }
+  }
   if (error) {
     const missing = /delete_account_data|PGRST202|42883/.test((error.code || '') + ' ' + (error.message || ''));
     throw fail(missing ? 'DELETION_NOT_MIGRATED' : 'DELETION_FAILED', missing ? 'account deletion is not available until the account-deletion migration has run' : error.message);

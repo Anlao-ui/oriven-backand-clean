@@ -146,7 +146,7 @@ H.net.handler = async (url, opts) => {
 };
 
 const raw = (p, tok) => H.realFetch(H.BASE + p, { redirect: 'manual', headers: tok ? { Authorization: 'Bearer ' + tok } : {} });
-const integ = (uid) => H.rows('integrations').find((r) => r.user_id === uid && r.provider === 'snapchat_ads');
+const integ = (uid) => H.connView(uid, 'snapchat_ads');
 const future = () => new Date(Date.now() + 3600e3).toISOString();
 
 (async () => {
@@ -211,8 +211,8 @@ const future = () => new Date(Date.now() + 3600e3).toISOString();
     const replay = await raw('/auth/snapchat/callback?code=good-code&state=' + state);
     check('C.9 a state works once (replay refused)', /snapchat_error=invalid_state/.test(replay.headers.get('location')));
     check('C.10 user B has no Snapchat connection', !integ(B.id));
-    const rows = H.rows('integrations').filter((r) => r.user_id === A.id && r.provider === 'snapchat_ads');
-    check('C.11 one connection row per user (no duplicates)', rows.length === 1);
+    const rows = H.rows('ad_connections').filter((r) => r.user_id === A.id && r.provider === 'snapchat_ads' && r.status === 'active');
+    check('C.11 one connection per login (reconnecting the same login reuses it)', rows.length === 1);
   }
 
   log('\nD. Status, accounts, selection, Public Profile');
@@ -429,7 +429,7 @@ const future = () => new Date(Date.now() + 3600e3).toISOString();
     const st0 = new URL((await H.call('GET', '/api/snapchat/auth-url', TA)).body.url).searchParams.get('state');
     const r = await raw('/auth/snapchat/callback?code=good-code&state=' + st0);
     const row = integ(A.id);
-    check('L.1 connecting still works: tokens saved, optional columns dropped', /snapchat_connected=1/.test(r.headers.get('location')) && row && row.access_token && !('snapchat_ads_accounts' in row), row);
+    check('L.1 connecting still works without the optional integrations columns: tokens saved in ad_connections, no integrations row written', /snapchat_connected=1/.test(r.headers.get('location')) && row && row.access_token && !H.rows('integrations').some((x) => x.user_id === A.id && x.provider === 'snapchat_ads'), row);
     const st = await H.call('GET', '/api/snapchat/status', TA);
     check('L.2 status reads the ad accounts live from Snapchat instead', st.status === 200 && Array.isArray(st.body.snapchat_ads_accounts) && st.body.snapchat_ads_accounts.length === 2, st.body);
     const sel = await H.call('POST', '/api/snapchat/active-account', TA, { account_id: ACC2 });

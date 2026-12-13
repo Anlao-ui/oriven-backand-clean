@@ -303,6 +303,11 @@ function actionError(err, platformLabel, userMessage) {
     const why = err.cause ? actionError(err.cause, platformLabel).body : null;
     return { status, body: { ok: false, code: err.code, error: err.message + (err.code === 'ACTIVATION_INCOMPLETE' ? ' Nothing is spending.' : ''), params: { platform: platformLabel }, step: err.step || null, timeout: !!err.timeout, providerCode: why ? why.code : null, activation: err.report || null } };
   }
+  // Workspace / ad-account errors keep their own code and message (they are
+  // not an expired login).
+  if (err && err.name !== 'ActivationError' && /^(ACCOUNT_REQUIRED|ACCOUNT_NOT_IN_WORKSPACE|CAMPAIGN_ACCOUNT_MISSING|WRONG_ACCOUNT)$/.test(String(err.code || ''))) {
+    return { status: err.status || 409, body: { ok: false, code: err.code, error: raw + ' Nothing was changed.', params: { platform: platformLabel }, accounts: err.accounts || undefined } };
+  }
   if (s === 401 || /expired|reconnect/i.test(raw)) return { status: 409, body: { ok: false, code: 'RECONNECT_REQUIRED', error: platformLabel + ' needs to be reconnected. Reconnect it in Connections, then try again. Nothing was changed.', params: { platform: platformLabel } } };
   if (s === 400 && /not connected|no active/i.test(raw)) return { status: 400, body: { ok: false, code: 'NOT_CONNECTED', error: 'Connect ' + platformLabel + ' and select its ad account first. Nothing was changed.', variant: 'action', params: { platform: platformLabel } } };
   if (err && (err.code === 'NOT_FOUND' || err.metaCategory === 'OBJECT_NOT_FOUND' || err.metaCategory === 'OBJECT_NOT_ACCESSIBLE' || err.metaCategory === 'OWNERSHIP_MISMATCH' || /not owned|does not belong|another ad account/i.test(raw))) {

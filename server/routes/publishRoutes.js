@@ -31,6 +31,41 @@ module.exports = function registerPublishRoutes(app, d) {
   const _optInflight = new Map(); // userId|platform -> Promise (concurrent refreshes share one load)
   const ledger = d.publishLedger || PL.createLedger({ store: PL.supabaseStore(d.supabaseAdmin) });
 
+  // ── Which ad account (2026-12 workspaces) ─────────────────────────
+  // The account a campaign is checked against / published to: the one the
+  // request names (adAccountId), else the campaign's own saved choice
+  // (pkg.targets[platform]), validated against the workspace by
+  // services/adConnections.js. Publishing with several accounts in the
+  // workspace and none chosen is refused (ACCOUNT_REQUIRED) — never a guess.
+  const PROV = { meta: 'meta_ads', google: 'google_ads', tiktok: 'tiktok_ads', pinterest: 'pinterest_ads', snapchat: 'snapchat_ads' };
+  function chooseTarget(req, platform, opts) {
+    const ctx = d.WSC && d.WSC.current();
+    if (!ctx) return null;
+    const b = req.body || {};
+    const t = b.pkg && b.pkg.targets && b.pkg.targets[platform];
+    const want = b.adAccountId || (t && t.adAccountId) || null;
+    ctx.targets = ctx.targets || {};
+    if (want) ctx.targets[PROV[platform]] = String(want).slice(0, 80);
+    else if (opts && opts.require) ctx.requireAccount = Object.assign({}, ctx.requireAccount, { [PROV[platform]]: true });
+    return want ? String(want) : null;
+  }
+  function targetKey(platform) {
+    const ctx = d.WSC && d.WSC.current();
+    if (!ctx) return '';
+    const t = ctx.targets && ctx.targets[PROV[platform]];
+    return (ctx.workspaceId || '') + '|' + (typeof t === 'string' ? t : '') + '|' + (ctx.requireAccount && ctx.requireAccount[PROV[platform]] ? 'req' : '');
+  }
+  async function workspaceAccounts(platform) {
+    try {
+      const ctx = d.WSC && d.WSC.current();
+      if (!ctx || !ctx.workspaceId || !d.adConnections) return [];
+      return (await d.adConnections.linked(ctx.workspaceId, PROV[platform])).map((x) => ({
+        id: x.account.id, externalId: x.account.external_account_id, name: x.account.name || x.account.external_account_id,
+        currency: x.account.currency || null, isDefault: !!x.link.is_default, reconnect: x.connection.status !== 'active',
+      }));
+    } catch (_) { return []; }
+  }
+
   // ── Context: business profile, saved preferences, account facts ──
   async function loadContext(user, platform, live) {
     const db = d.supabaseAdmin;
@@ -38,7 +73,7 @@ module.exports = function registerPublishRoutes(app, d) {
       db.from('business_profile').select('company_name, website, country, languages, logo_url').eq('user_id', user.id).maybeSingle().then((r) => r, () => ({ data: null })),
       db.from('profiles').select('preferences').eq('id', user.id).maybeSingle().then((r) => r, () => ({ data: null })),
     ]);
-    const key = user.id + '|' + platform;
+    const key = user.id + '|' + platform + '|' + targetKey(platform);
     let cached = _optCache.get(key);
     if (live || !cached || Date.now() - cached.at > OPTIONS_TTL_MS) {
       let p = _optInflight.get(key);
@@ -108,14 +143,19 @@ module.exports = function registerPublishRoutes(app, d) {
       options.connected = false;
       options.connectionError = err && err.message ? String(err.message).slice(0, 200) : 'Not connected';
       // A stable code next to the text, so the app can say it in the user's language.
-      options.connectionCode = err && (err.status === 401 || /expired|reconnect|invalid.*token/i.test(String(err.message || ''))) ? 'RECONNECT_REQUIRED' : 'NOT_CONNECTED';
+      options.connectionCode = err && ['ACCOUNT_REQUIRED', 'ACCOUNT_NOT_IN_WORKSPACE', 'CAMPAIGN_ACCOUNT_MISSING'].includes(err.code) ? err.code
+        : err && (err.status === 401 || /expired|reconnect|invalid.*token/i.test(String(err.message || ''))) ? 'RECONNECT_REQUIRED' : 'NOT_CONNECTED';
+      access = null;
     }
+    // The exact account this check / publish uses, and the workspace's choices.
+    if (access) { const a = accountOf(platform, access); options.account = { id: access.camoAccountId || null, externalId: a.id, name: a.name }; }
+    options.accounts = await workspaceAccounts(platform);
     return { options, access };
   }
 
   function publicOptions(o) {
     const out = {};
-    for (const k of ['connected', 'currency', 'pixels', 'conversionTags', 'instagramUsername', 'pageId', 'identityName', 'conversionActions', 'connectionError', 'connectionCode']) if (o[k] != null) out[k] = o[k];
+    for (const k of ['connected', 'currency', 'pixels', 'conversionTags', 'instagramUsername', 'pageId', 'identityName', 'conversionActions', 'connectionError', 'connectionCode', 'account', 'accounts']) if (o[k] != null) out[k] = o[k];
     if (o.profileId !== undefined) out.publicProfileSet = !!o.profileId;
     return out;
   }
@@ -149,6 +189,7 @@ module.exports = function registerPublishRoutes(app, d) {
     const { pkg, platform } = req.body || {};
     if (!pkg || !S.PLATFORMS.includes(platform)) return res.status(400).json({ error: 'A campaign and platform are required.' });
     try {
+      chooseTarget(req, platform);
       const ctx = await loadContext(user, platform, !!(req.body && req.body.refresh));
       // Optional edits from the review screen go through the same rules as
       // Oriven Chat (applyChanges); the updated package is returned for the
@@ -206,9 +247,15 @@ module.exports = function registerPublishRoutes(app, d) {
         if (code === 'RESULT_UNCONFIRMED') { try { prior = await ledger.settleStale(prior); } catch (_) {} }
         d.releasePublishLock(lockKey); refuse(res, platform, code, prior); return null;
       }
+      chooseTarget(req, platform, { require: true });
       const ctx = await loadContext(user, platform, true);
       if (!ctx.options.connected || !ctx.access) {
         d.releasePublishLock(lockKey);
+        const ac = ctx.options.connectionCode;
+        if (ac === 'ACCOUNT_REQUIRED' || ac === 'ACCOUNT_NOT_IN_WORKSPACE' || ac === 'CAMPAIGN_ACCOUNT_MISSING') {
+          res.status(409).json({ ok: false, error: ctx.options.connectionError, code: ac, accounts: ctx.options.accounts || [], params: { platform: platformLabel(platform) } });
+          return null;
+        }
         res.status(400).json({ ok: false, error: ctx.options.connectionError || ('Connect your ' + platform + ' ad account first.'), code: 'NOT_CONNECTED', params: { platform: platformLabel(platform), reason: ctx.options.connectionCode || 'NOT_CONNECTED' } });
         return null;
       }
@@ -258,10 +305,25 @@ module.exports = function registerPublishRoutes(app, d) {
     const ids = { accountName: prep.account.name, adSetIds: out.adSetIds || null, adIds: out.adIds || null, campaignResourceName: out.campaignResourceName || null };
     try { await ledger.succeed(prep.op, { campaignId: out.campaignId, accountId: prep.account.id, ids }); } catch (e) { console.error('[publish/' + platform + '] ledger success write:', e.message); }
     try {
-      await d.supabaseAdmin.from('campaigns').update({ status: 'published', external_campaign_id: out.campaignId ? String(out.campaignId) : null, external_account_id: prep.account.id, external_ad_set_ids: out.adSetIds || null, external_ad_ids: out.adIds || null, updated_at: new Date().toISOString() })
+      await d.supabaseAdmin.from('campaigns').update({ status: 'published', external_campaign_id: out.campaignId ? String(out.campaignId) : null, external_account_id: prep.account.id, external_ad_set_ids: out.adSetIds || null, external_ad_ids: out.adIds || null, updated_at: new Date().toISOString(),
+        ad_account_id: prep.access.camoAccountId || null, target: targetRecord(platform, prep) })
         .eq('user_id', prep.user.id).eq('client_ref_id', prep.campId);
     } catch (_) { /* the campaigns table is optional here; the client mirrors it too */ }
-    return { accountId: prep.account.id, accountName: prep.account.name };
+    // The ledger row remembers the CAMO account too (the column is added by
+    // the 2026-12 workspaces migration; ignored where it doesn't exist).
+    try { if (prep.access.camoAccountId) await d.supabaseAdmin.from('publish_operations').update({ ad_account_id: prep.access.camoAccountId }).eq('user_id', prep.user.id).eq('platform', platform).eq('client_ref_id', prep.campId); } catch (_) {}
+    return { accountId: prep.account.id, accountName: prep.account.name, adAccountId: prep.access.camoAccountId || null, target: targetRecord(platform, prep) };
+  }
+  // What a campaign keeps about its account (for good): the platform's own
+  // account id and name plus CAMO's account row and the Page / Pixel /
+  // identity it was published with.
+  function targetRecord(platform, prep) {
+    const a = prep.access || {};
+    return {
+      platform, adAccountId: a.camoAccountId || null, externalAccountId: prep.account.id, accountName: prep.account.name,
+      pageId: a.pageId || null, pixelId: (a.activePixel && a.activePixel.pixel_id) || null,
+      identityId: a.identityId || null, profileId: a.profileId || null, publishedAt: new Date().toISOString(),
+    };
   }
   // Runs rollback steps, collecting what could not be removed.
   async function rollbackAll(steps) {
@@ -911,6 +973,9 @@ module.exports = function registerPublishRoutes(app, d) {
         return res.json({ ok: true, publish: ledger.view(r || op), resolvedBy: 'user' });
       }
       let access;
+      // The check runs against the account the first attempt went to.
+      const wctx = d.WSC && d.WSC.current();
+      if (wctx && (op.ad_account_id || op.external_account_id)) { wctx.targets = wctx.targets || {}; wctx.targets[PROV[platform]] = String(op.ad_account_id || op.external_account_id); }
       try { access = await ACCESS[platform](user); } catch (e) {
         return res.json({ ok: true, publish: view, manual: true, reason: 'CAMO can’t reach your ' + platformLabel(platform) + ' account right now, so it can’t check whether the campaign was created.' });
       }

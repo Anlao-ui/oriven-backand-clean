@@ -303,6 +303,8 @@ async function getAd(token, id, opts) { return items(await request(token, 'GET',
 async function updateCampaign(token, adAccountId, id, patch, opts) {
   const c = await getCampaign(token, id, opts);
   if (!c) throw new SnapError('Snapchat could not find this campaign.', 404, { code: 'NOT_FOUND' });
+  // Never through another ad account (the login can reach several).
+  if (c.ad_account_id && adAccountId && String(c.ad_account_id) !== String(adAccountId)) throw new SnapError('This campaign belongs to another Snapchat ad account.', 404, { code: 'NOT_FOUND' });
   return created(await request(token, 'PUT', '/adaccounts/' + encodeURIComponent(adAccountId) + '/campaigns', { campaigns: [_writable(c, patch)] }, opts), 'campaigns', 'campaign');
 }
 async function updateAdSquad(token, id, patch, opts) {

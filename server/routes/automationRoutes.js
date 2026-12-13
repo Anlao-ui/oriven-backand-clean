@@ -43,7 +43,7 @@ module.exports = function registerAutomationRoutes(app, d) {
   const adapters = P.create(d.platformHelpers);
   const getSettingsRef = { fn: null };
   const notifier = createNotifier({ db, sender: d.sender, templates: d.templates, lifecycle: d.lifecycle, getSettings: (u) => getSettingsRef.fn(u), appUrl: d.appUrl, apiUrl: d.apiUrl, log: d.log });
-  const engine = createEngine({ db, adapters, notifier, killSwitch: d.killSwitch, planOf: d.planOf, log: d.log, activateCampaign: d.activateCampaign });
+  const engine = createEngine({ db, adapters, notifier, killSwitch: d.killSwitch, planOf: d.planOf, log: d.log, activateCampaign: d.activateCampaign, inWorkspace: d.inWorkspace, useAccount: d.useAccount, targetCampaign: d.targetCampaign, currentAccount: d.currentAccount });
   getSettingsRef.fn = engine.getSettings;
   const guard = d.requireAutopilotAccess;
   const COST = () => d.creditManager.FEATURE_COSTS.automation;

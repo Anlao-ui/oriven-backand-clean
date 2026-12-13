@@ -213,6 +213,8 @@ function reset(balance) {
   rows('profiles').push({ id: 'u1', subscription_status: 'starter', credits_balance: balance == null ? 1000 : balance, free_campaign_used_at: null });
   TOKENS.tok1 = { id: 'u1', email: 'u1@example.invalid' };
   paidActions._resetForTests(); spendGuard._resetForTests();
+  // Workspaces (2026-12): per-process caches outlive the wiped tables.
+  require('../services/adConnections')._resetImportCache(); require('../services/workspaces')._resetCaches();
   delete process.env.AI_DAILY_COST_CAP_USD;
 }
 const key = () => 'test-' + Math.random().toString(36).slice(2, 12) + Math.random().toString(36).slice(2, 8);
@@ -479,7 +481,8 @@ const DAY = 86400e3;
   db.failInsert = null;
   check('saving fails after the charge → error and the credits are refunded', r.status >= 500 && !rows('automation_rules').length && bal('u1') === 1000, { s: r.status, bal: bal('u1') });
   world();
-  rows('automation_rules').push({ id: 'legacy-1', user_id: 'u1', name: 'Old rule', trigger_metric: 'spend', trigger_operator: '>', trigger_value: 100, platform: 'meta', action_type: 'notify', action_params: { mode: 'require_approval' }, enabled: true, created_at: new Date().toISOString() });
+  await api('GET', '/api/automations'); // creates u1's default workspace (the migration backfills it in production)
+  rows('automation_rules').push({ id: 'legacy-1', user_id: 'u1', workspace_id: (rows('workspaces').find((w) => w.owner_user_id === 'u1' && w.is_default) || {}).id, name: 'Old rule', trigger_metric: 'spend', trigger_operator: '>', trigger_value: 100, platform: 'meta', action_type: 'notify', action_params: { mode: 'require_approval' }, enabled: true, created_at: new Date().toISOString() });
   r = await api('GET', '/api/automations');
   check('existing (legacy) automations are listed and keep working without any new charge', r.status === 200 && r.body.automations.length === 1 && r.body.automations[0].legacy === true && bal('u1') === 1000);
   await runRules();
@@ -639,6 +642,7 @@ const DAY = 86400e3;
   world();
   await create(R());
   TABLES.integrations = TABLES.integrations.filter((i) => i.provider !== 'meta_ads');
+  for (const c of (TABLES.ad_connections || [])) if (c.provider === 'meta_ads') Object.assign(c, { status: 'revoked', access_token: null }); // disconnected login
   await runRules();
   check('disconnected account → nothing runs, "isn’t connected" notification', !FAKE.writes.length && notes().some((n) => n.kind === 'disconnected'));
 

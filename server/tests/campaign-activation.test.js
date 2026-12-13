@@ -111,6 +111,7 @@ H.net.handler = async (url, opts) => {
 function seedIntegrations(opts) {
   opts = opts || {};
   const t = H.rows('integrations'); t.length = 0;
+  H.resetConnections();
   const future = new Date(Date.now() + 864e5).toISOString(), past = new Date(Date.now() - 864e5).toISOString();
   t.push({ user_id: U.id, provider: 'meta_ads', access_token: 'meta-mock', token_expiry: opts.metaExpired ? past : future, active_ad_account: { account_id: '111', account_name: 'Linnen Meta' } });
   t.push({ user_id: U.id, provider: 'tiktok_ads', access_token: 'tt-mock', refresh_token: 'tt-r', token_expiry: future, active_ad_account: { account_id: '7001', account_name: 'Linnen TikTok' } });
@@ -193,7 +194,7 @@ const mutations = (platform) => P.calls.filter((c) => c[0] === platform);
   Object.assign(P.meta.ads, { 6001: 'PAUSED' });
   record('meta', '2001', [], ['6001'], 'act_555');
   r = await activate('meta', '2001');
-  check('publish record from another ad account → 409 WRONG_ACCOUNT, nothing changed', r.status === 409 && r.body.code === 'WRONG_ACCOUNT' && !P.calls.length, r.body);
+  check('publish record from an ad account not connected here → 409 CAMPAIGN_ACCOUNT_MISSING (workspace) or WRONG_ACCOUNT, nothing changed', r.status === 409 && (r.body.code === 'CAMPAIGN_ACCOUNT_MISSING' || r.body.code === 'WRONG_ACCOUNT') && !P.calls.length, r.body);
 
   log('\nH. Meta — missing children, no record, unverifiable read-back');
   reset(); seedIntegrations();

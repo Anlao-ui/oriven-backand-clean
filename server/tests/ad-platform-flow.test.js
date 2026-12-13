@@ -76,7 +76,7 @@ H.net.handler = async (url, opts) => {
 };
 
 const raw = (p) => H.realFetch(H.BASE + p, { redirect: 'manual' });
-const row = (uid, prov) => H.rows('integrations').find((r) => r.user_id === uid && r.provider === prov);
+const row = (uid, prov) => H.connView(uid, prov);
 
 (async () => {
   await H.start();
@@ -184,6 +184,7 @@ const row = (uid, prov) => H.rows('integrations').find((r) => r.user_id === uid 
   log('\nC. TikTok: advertiser → identity');
   {
     H.rows('integrations').push({ user_id: A.id, provider: 'tiktok_ads', access_token: 'tt-token', token_expiry: null, tiktok_ads_accounts: [{ account_id: '7001', account_name: 'TT one' }, { account_id: '7002', account_name: 'TT two' }], active_ad_account: null, active_identity: null });
+    require(require('path').join(H.SERVER_DIR, 'services', 'adConnections'))._resetImportCache(); // a legacy row added mid-run is imported on next use
     let r = await H.call('POST', '/api/tiktok/active-account', TA, { advertiser_id: '7001' });
     check('C.1 step 1: advertiser saved', r.status === 200 && row(A.id, 'tiktok_ads').active_ad_account.account_id === '7001');
     r = await H.call('POST', '/api/tiktok/active-identity', TA, { identity_id: 'id-9', identity_type: 'TT_USER' });
@@ -205,6 +206,7 @@ const row = (uid, prov) => H.rows('integrations').find((r) => r.user_id === uid 
     let r = await H.call('GET', '/api/meta/status', TA);
     check('D.1 an expired Meta login → reauth_required (Meta tokens cannot be refreshed)', r.body.reauth_required === true && r.body.connected === false, r.body);
     H.rows('integrations').push({ user_id: A.id, provider: 'google_ads', access_token: 'g', refresh_token: null, token_expiry: new Date(Date.now() - 1000).toISOString(), google_ads_accounts: [] });
+    require(require('path').join(H.SERVER_DIR, 'services', 'adConnections'))._resetImportCache();
     r = await H.call('GET', '/api/google/status', TA);
     check('D.2 Google with an expired token and no refresh token → reauth_required', r.body.reauth_required === true);
     row(A.id, 'google_ads').refresh_token = 'r';

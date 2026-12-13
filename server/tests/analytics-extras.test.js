@@ -95,6 +95,8 @@ H.net.handler = async (url) => {
   r = await get('platform=pinterest&since=' + since + '&until=' + today + '&campaignId=pc9');
   check('D3. Pinterest refusal → honest error, no numbers', r.status === 200 && !!r.body.error && Object.keys(r.body.metrics).length === 0);
   H.rows('integrations').splice(0, H.rows('integrations').length);
+  // 2026-12 workspaces: connections live in ad_connections (imported from integrations) — disconnect there too.
+  for (const t of ['ad_connections', 'ad_accounts', 'workspace_ad_accounts']) H.rows(t).splice(0, H.rows(t).length);
   r = await get('platform=meta');
   check('D4. not connected → an error answer, no figures', r.status >= 400 && !r.body.metrics, r.body);
 

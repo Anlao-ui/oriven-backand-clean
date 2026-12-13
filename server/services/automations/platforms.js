@@ -62,7 +62,9 @@ function redact(s) {
 function classifyError(err) {
   const msg = redact((err && err.message) || err || 'error').slice(0, 500);
   const st = err && err.status;
-  if (/not connected|No active .* account/i.test(msg)) return { kind: 'not_connected', message: msg };
+  // RECONNECT_REQUIRED from services/adConnections = the login of the rule's
+  // ad account was disconnected (status revoked), not an expired token.
+  if ((err && err.code === 'RECONNECT_REQUIRED') || /not connected|No active .* account/i.test(msg)) return { kind: 'not_connected', message: msg };
   if (st === 401 || (err && err.metaCode === 190) || /expired|reconnect|invalid.*token|OAuthException/i.test(msg)) return { kind: 'auth', message: msg };
   if (st === 429 || (err && [4, 17, 32, 613, 80004].includes(err.metaCode)) || (err && err.tikTokCode === 40100) || /rate limit|too many/i.test(msg)) return { kind: 'rate_limited', message: msg };
   if (st === 403) return { kind: 'permission', message: msg };

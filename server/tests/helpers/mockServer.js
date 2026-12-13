@@ -28,7 +28,24 @@ function boot({ port, env }) {
   require(path.join(SERVER_DIR, 'services', 'safeFetch'))._setLookup(async () => [{ address: '93.184.216.34', family: 4 }]);
 
   // ── stateful Supabase ──
-  const TABLES = {}, MISSING = {}, UNIQUE = { email_sends: [['user_id', 'dedupe_key']], email_suppressions: [['email_hash']], free_first_ad_claims: [['user_id']], weekly_reports: [['user_id', 'week_start', 'scope']], onboarding_sessions: [['user_id']], stripe_webhook_events: [['id']] };
+  const TABLES = {}, MISSING = {}, UNIQUE = { email_sends: [['user_id', 'dedupe_key']], email_suppressions: [['email_hash']], free_first_ad_claims: [['user_id']], weekly_reports: [['user_id', 'week_start', 'scope']], onboarding_sessions: [['workspace_id']], stripe_webhook_events: [['id']],
+    // 2026-12 workspaces (docs/migrations/2026-12-workspaces*.sql, phase 1 + 2 applied)
+    workspace_members: [['workspace_id', 'user_id']], ad_connections: [['user_id', 'provider', 'external_user_id']], ad_accounts: [['connection_id', 'external_account_id']], workspace_ad_accounts: [['ad_account_id']] };
+  // Emulates the workspaces migration: rows without a workspace (seeded by a
+  // test, or written like the old backend) belong to the owner's default
+  // workspace (backfill + BEFORE INSERT trigger).
+  const SCOPED = require(path.join(SERVER_DIR, 'services', 'workspaceContext')).SCOPED;
+  const defaultWs = (uid) => {
+    const ws = (TABLES.workspaces = TABLES.workspaces || []);
+    let w = ws.find((x) => x.owner_user_id === uid && x.is_default);
+    if (!w) {
+      w = { id: 'ws_' + Math.random().toString(36).slice(2), owner_user_id: uid, name: 'My business', kind: 'business', is_default: true, settings: {}, created_at: new Date().toISOString() };
+      ws.push(w);
+      (TABLES.workspace_members = TABLES.workspace_members || []).push({ workspace_id: w.id, user_id: uid, role: 'owner', created_at: w.created_at });
+    }
+    return w.id;
+  };
+  const wsBackfill = (t) => { if (!SCOPED.has(t)) return; for (const r of TABLES[t] || []) if (!r.workspace_id && r.user_id) r.workspace_id = defaultWs(r.user_id); };
   const rows = (t) => (TABLES[t] = TABLES[t] || []);
   // Behaves like production after the 2026-10 access migration (legacy
   // backfill + spend_credits needs current paid access): helpers/legacyAccess.js.
@@ -70,6 +87,7 @@ function boot({ port, env }) {
     async run() {
       await null;
       if (this.t === 'profiles') backfill();
+      wsBackfill(this.t);
       const all = rows(this.t);
       const sel = this.cols ? this.cols.split(',').map((s) => s.trim()) : [];
       const wk = this.p ? Object.keys(Array.isArray(this.p) ? this.p[0] : this.p) : [];
@@ -81,12 +99,16 @@ function boot({ port, env }) {
         const out = [];
         for (const it of items) {
           if (this.op === 'upsert') {
-            const ex = all.find((r) => r[this.oc] === it[this.oc]);
+            const oc = String(this.oc).split(',').map((c) => c.trim());
+            const ex = all.find((r) => oc.every((c) => r[c] === it[c]));
             if (ex && this.ignoreDup) continue; // ON CONFLICT DO NOTHING
             if (ex) { Object.assign(ex, it); out.push(ex); writes.push([this.t, 'upsert', it]); continue; }
           }
           for (const u of UNIQUE[this.t] || []) if (all.some((r) => u.every((c) => r[c] === it[c]))) return { data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint' } };
+          // workspaces_one_default (partial unique index: one default workspace per owner)
+          if (this.t === 'workspaces' && it.is_default && all.some((r) => r.is_default && r.owner_user_id === it.owner_user_id)) return { data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint "workspaces_one_default"' } };
           const row = Object.assign({ id: it.id || ('row_' + Math.random().toString(36).slice(2)), created_at: new Date().toISOString() }, it);
+          if (SCOPED.has(this.t) && !row.workspace_id && row.user_id) row.workspace_id = defaultWs(row.user_id); // the migration's insert trigger
           all.push(row); out.push(row); writes.push([this.t, this.op, it]);
         }
         return { data: this.wantRows ? (this._single ? out[0] : out) : null, error: null };
@@ -208,7 +230,48 @@ function boot({ port, env }) {
     for (let i = 0; i < 50; i++) { try { await realFetch(BASE + '/api/onboarding/state'); break; } catch (_) { await new Promise((r) => setTimeout(r, 100)); } }
     return quiet;
   }
-  return { SERVER_DIR, TABLES, MISSING, rows, writes, READ, TOKENS, AUTH, rpcCalls, RPC, STRIPE, mail, cronJobs, net, call, start, realFetch, BASE };
+  // Tests that re-seed the legacy integrations table between scenarios: the
+  // backend copies it into ad_connections once per process (adConnections
+  // importLegacy) — clear that copy so the next request imports the new seed.
+  function resetConnections() {
+    for (const t of ['ad_connections', 'ad_accounts', 'workspace_ad_accounts']) rows(t).length = 0;
+    try { require(path.join(SERVER_DIR, 'services', 'adConnections'))._resetImportCache(); } catch (_) {}
+  }
+  // What the server sees for (user, provider) in the user's default
+  // workspace, in the legacy integrations shape — built live from
+  // ad_connections / ad_accounts / workspace_ad_accounts. Token fields read
+  // and write the real ad_connections row (so a test can expire a token).
+  // Before the first request imported a legacy row, the integrations row
+  // itself is returned. undefined = not connected.
+  function connView(uid, provider) {
+    const AC = require(path.join(SERVER_DIR, 'services', 'adConnections'));
+    const conns = rows('ad_connections').filter((c) => c.user_id === uid && c.provider === provider);
+    if (!conns.length) return rows('integrations').find((r) => r.user_id === uid && r.provider === provider);
+    const live = conns.filter((c) => c.status === 'active');
+    if (!live.length) return undefined;
+    const ws = rows('workspaces').find((w) => w.owner_user_id === uid && w.is_default);
+    const accts = rows('ad_accounts').filter((a) => a.user_id === uid && a.provider === provider);
+    const links = rows('workspace_ad_accounts').filter((l) => ws && l.workspace_id === ws.id && l.provider === provider);
+    const def = links.find((l) => l.is_default);
+    const defAcct = def ? accts.find((a) => a.id === def.ad_account_id) : null;
+    const conn = (defAcct && conns.find((c) => c.id === defAcct.connection_id)) || live[0];
+    const linkedElsewhere = new Set(rows('workspace_ad_accounts').filter((l) => !ws || l.workspace_id !== ws.id).map((l) => l.ad_account_id));
+    const list = accts.filter((a) => live.some((c) => c.id === a.connection_id) && !linkedElsewhere.has(a.id) && !(a.meta && a.meta.unavailable)).map((a) => AC._rawEntry(provider, a));
+    const v = {
+      user_id: uid, provider,
+      [AC.LIST_COL[provider]]: list,
+      active_ad_account: defAcct ? AC.activeObject(provider, { account: defAcct, link: { settings: def.settings || {} } }) : null,
+      active_page: def ? ((def.settings || {}).page || null) : null,
+      active_identity: def ? ((def.settings || {}).identity || null) : null,
+      meta_pages: (conn.meta || {}).pages || null,
+      _connection: conn,
+    };
+    for (const k of ['access_token', 'refresh_token', 'token_expiry', 'scopes', 'connected_at']) {
+      Object.defineProperty(v, k, { enumerable: true, get: () => conn[k], set: (x) => { conn[k] = x; } });
+    }
+    return v;
+  }
+  return { connView, resetConnections, SERVER_DIR, TABLES, MISSING, UNIQUE, rows, writes, READ, TOKENS, AUTH, rpcCalls, RPC, STRIPE, mail, cronJobs, net, call, start, realFetch, BASE, defaultWs };
 }
 
 function reporter() {
