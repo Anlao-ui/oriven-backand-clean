@@ -47,7 +47,7 @@ const num = (v) => { if (v == null || v === '') return null; const n = Number(v)
 function sumActions(list, types) {
   if (!Array.isArray(list)) return 0; // Meta leaves out action types with no occurrences
   const set = new Set(types);
-  return list.filter((a) => a && set.has(a.action_type)).reduce((s, a) => s + (num(a.value) || 0), 0);
+  return list.filter((a) => a && set.has(a.action_type)).reduce((m, a) => Math.max(m, num(a.value) || 0), 0); // the types are aliases of one event: never added up
 }
 // Shape the answer: every provided key a number (or null when the platform left it out), the rest "not reported".
 function shape(platform, raw) {

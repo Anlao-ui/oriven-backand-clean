@@ -184,7 +184,7 @@ function create(d) {
             const r = by[c.id];
             if (!r) { c.metrics = { spend: 0, impressions: 0, clicks: 0, conversions: 0, conversionValue: null }; return; }
             const vals = (r.action_values || []).filter((a) => PURCHASE.has(a.action_type));
-            c.metrics = { spend: n(r.spend), impressions: n(r.impressions), clicks: n(r.clicks), conversions: d._metaConversions(r.actions), conversionValue: vals.length ? vals.reduce((s, a) => s + n(a.value), 0) : null };
+            c.metrics = { spend: n(r.spend), impressions: n(r.impressions), clicks: n(r.clicks), conversions: d._metaConversions(r.actions), conversionValue: vals.length ? Math.max(...vals.map((a) => n(a.value) || 0)) : null /* same purchases under several names: once */ };
           });
         } catch (err) { list.forEach((c) => { c.metrics = null; c.metricsError = classifyError(err).kind; }); }
       }

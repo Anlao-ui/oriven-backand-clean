@@ -10250,17 +10250,10 @@ function resolveDateRange(rawKey, customSince, customUntil) {
 }
 
 // â”€â”€ Helper: sum conversion actions from Meta insights.actions array â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// Meta returns one purchase under several action types (purchase,
+// omni_purchase, offsite_conversion.fb_pixel_purchase …): count it once.
 function _metaConversions(actions) {
-  const convTypes = new Set([
-    'offsite_conversion.fb_pixel_purchase',
-    'offsite_conversion.fb_pixel_lead',
-    'purchase',
-    'lead',
-    'complete_registration'
-  ]);
-  return (actions || [])
-    .filter(function(a) { return convTypes.has(a.action_type); })
-    .reduce(function(sum, a) { return sum + Number(a.value || 0); }, 0);
+  return require('./services/weeklyReport/collect').metaConversions(actions);
 }
 
 // â”€â”€ Campaign Overview metrics (Customize Metrics feature) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -10277,9 +10270,10 @@ const _META_ACTION_TYPES = {
   addToCart:         ['add_to_cart', 'offsite_conversion.fb_pixel_add_to_cart', 'omni_add_to_cart'],
   checkoutInitiated: ['initiate_checkout', 'offsite_conversion.fb_pixel_initiate_checkout', 'omni_initiated_checkout'],
 };
+// The types are names for the SAME event, so the largest one — not the sum.
 function _metaSumActionType(list, types) {
   const set = new Set(types);
-  return (list || []).filter(function(a) { return set.has(a.action_type); }).reduce(function(sum, a) { return sum + Number(a.value || 0); }, 0);
+  return (list || []).filter(function(a) { return set.has(a.action_type); }).reduce(function(m, a) { return Math.max(m, Number(a.value || 0)); }, 0);
 }
 // Reads one Meta insights row (the object already returned by the existing
 // `insights.{...}` field expansion) into every additional Delivery/Traffic/
@@ -15201,6 +15195,16 @@ require('./routes/analyticsSeries')(app, {
   getGadsAccess: _getGadsAccess, gadsQuery: _gadsQuery,
   getMetaAccess: _getMetaAccess, metaFetch: _metaFetch, metaConversions: _metaConversions,
   metaPurchaseValue: (values) => _metaSumActionType(values, _META_ACTION_TYPES.purchase),
+  getTikTokAccess: _getTikTokAccess, tiktokFetch: _tiktokFetch,
+  getPinterestAccess: _getPinterestAccess, pinterestApiRequest: _pinterestApiRequest,
+  getSnapchatAccess: _getSnapchatAccess, snapClient: _snapClient, SNAP,
+});
+
+// The workspace's advertising report as a PDF: routes/workspaceReport.js.
+require('./routes/workspaceReport')(app, {
+  requireSubIfAuthed, adConnections, workspaces,
+  getGadsAccess: _getGadsAccess, gadsQuery: _gadsQuery,
+  getMetaAccess: _getMetaAccess, metaFetch: _metaFetch,
   getTikTokAccess: _getTikTokAccess, tiktokFetch: _tiktokFetch,
   getPinterestAccess: _getPinterestAccess, pinterestApiRequest: _pinterestApiRequest,
   getSnapchatAccess: _getSnapchatAccess, snapClient: _snapClient, SNAP,

@@ -109,7 +109,7 @@ module.exports = function analyticsSeriesRoutes(app, deps) {
           const data = await D.pinterestApiRequest(accessToken, 'GET', '/ad_accounts/' + adAccountId + '/campaigns/analytics?' + qs.toString());
           const by = {};
           (Array.isArray(data) ? data : (data.items || [])).forEach((row) => {
-            const d = row.date || (row.metrics && row.metrics.DATE); if (!d) return; const r = row.metrics || row;
+            const d = row.date || row.DATE || (row.metrics && row.metrics.DATE); if (!d) return; const r = row.metrics || row;
             const b = by[d] = by[d] || { date: d, spend: 0, impressions: 0, clicks: 0, conversions: 0 };
             b.spend += Number(r.SPEND_IN_DOLLAR || 0); b.impressions += Number(r.TOTAL_IMPRESSION || 0); b.clicks += Number(r.TOTAL_CLICKTHROUGH || 0); b.conversions += Number(r.TOTAL_CONVERSIONS || 0);
           });
