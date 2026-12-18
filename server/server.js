@@ -51,6 +51,7 @@ const spendGuard = require('./services/spendGuard'); // daily provider-spend saf
 const stripeBilling = require('./services/stripeBilling'); // legacy monthly subscriptions (existing subscribers only)
 const pricing = require('./services/pricing'); // plans, prices, periods, credits and the credit cost of every action (one source)
 const purchases = require('./services/purchases'); // one-time access purchases: checkout, fulfilment, refunds, disputes, instalments, expiry
+const subscriptions = require('./services/subscriptions'); // CAMO Monthly: Stripe subscription, €1 first 14 days, each paid invoice = one purchase
 const entitlement = require('./services/entitlement'); // what an account may do right now: active / expired / none → app, onboarding or plans
 const onboarding = require('./services/onboarding'); // welcome eligibility, completion, first value, activation events
 const accounts = require('./services/accounts'); // signup validation, profile creation, email verification
@@ -306,6 +307,7 @@ Object.keys(PRICE_IDS).forEach(function (plan) {
 });
 stripeBilling.init({ stripe, db: supabaseAdmin, creditManager, planByPriceId: PLAN_BY_PRICE_ID });
 purchases.init({ stripe, db: supabaseAdmin });
+subscriptions.init({ stripe, db: supabaseAdmin, purchases, stripeBilling });
 onboarding.init({ db: supabaseAdmin });
 accounts.init({ db: supabaseAdmin });
 firstAd.init({ db: supabaseAdmin });
@@ -469,16 +471,18 @@ app.post('/api/stripe-webhook', express.raw({ type: 'application/json' }), async
   // One-time access purchases (services/purchases.js) and, for existing
   // subscribers only, legacy monthly subscriptions (services/stripeBilling.js).
   const HANDLERS = {
-    'checkout.session.completed': (s) => (s && s.mode === 'payment' ? purchases.onCheckoutCompleted(s) : stripeBilling.onCheckoutCompleted(s)),
+    'checkout.session.completed': (s) => (s && s.mode === 'payment' ? purchases.onCheckoutCompleted(s) : s && s.metadata && s.metadata.kind === subscriptions.KIND ? subscriptions.onCheckoutCompleted(s) : stripeBilling.onCheckoutCompleted(s)),
     'checkout.session.async_payment_succeeded': purchases.onAsyncPaymentSucceeded,
     'checkout.session.async_payment_failed': purchases.onAsyncPaymentFailed,
     'checkout.session.expired': purchases.onCheckoutExpired,
     'charge.refunded': purchases.onChargeRefunded,
     'charge.dispute.created': purchases.onDisputeCreated,
     'charge.dispute.closed': purchases.onDisputeClosed,
-    'invoice.payment_succeeded': stripeBilling.onInvoicePaid,
-    'customer.subscription.updated': stripeBilling.onSubscriptionUpdated,
-    'customer.subscription.deleted': stripeBilling.onSubscriptionDeleted,
+    // CAMO Monthly subscriptions first (services/subscriptions.js); null =
+    // not one of them → the legacy subscription handlers.
+    'invoice.payment_succeeded': async (inv) => (await subscriptions.onInvoicePaid(inv)) || stripeBilling.onInvoicePaid(inv),
+    'customer.subscription.updated': async (sub) => (await subscriptions.onSubscriptionChanged(sub, false)) || stripeBilling.onSubscriptionUpdated(sub),
+    'customer.subscription.deleted': async (sub) => (await subscriptions.onSubscriptionChanged(sub, true)) || stripeBilling.onSubscriptionDeleted(sub),
     // No entitlement change (Stripe retries, then updates the subscription);
     // identifies the account for the payment_failed conversion event.
     'invoice.payment_failed': stripeBilling.onInvoicePaymentFailed,
@@ -566,7 +570,9 @@ async function _reconcileCheckoutSession(userId, sessionId) {
     console.warn('[CheckoutSync] session does not belong to the caller | user:', userId);
     return null;
   }
-  const result = session.mode === 'payment' ? await purchases.fulfillFromSession(session) : await stripeBilling.onCheckoutCompleted(session);
+  const result = session.mode === 'payment' ? await purchases.fulfillFromSession(session)
+    : (session.metadata && session.metadata.kind === subscriptions.KIND) ? await subscriptions.onCheckoutCompleted(session)
+    : await stripeBilling.onCheckoutCompleted(session);
   console.log('[CheckoutSync]', JSON.stringify(Object.assign({ user: userId }, result || {})));
   _billingConversionEvents('checkout.session.completed', result);
   if (result && result.purchaseId) await _afterAccessPurchase(result);
@@ -2485,7 +2491,7 @@ Rules:
 // ── Plans (public): prices, periods and credits from services/pricing.js ──
 app.get('/api/pricing', (req, res) => {
   res.set('Cache-Control', 'public, max-age=300');
-  res.json({ plans: pricing.publicPlans(), featureCosts: pricing.FEATURE_COSTS, vatRate: pricing.VAT_RATE, currency: pricing.CURRENCY, renewal: 'manual', creditsExpireWithAccess: true });
+  res.json({ plans: pricing.publicPlans(), featureCosts: pricing.FEATURE_COSTS, vatRate: pricing.VAT_RATE, currency: pricing.CURRENCY, intro: pricing.INTRO_OFFER.enabled ? pricing.INTRO_OFFER : null, creditsExpireWithAccess: true });
 });
 
 // ── GET /api/exchange-rates: ECB euro rates for approximate prices on the
@@ -2493,8 +2499,8 @@ app.get('/api/pricing', (req, res) => {
 // Cached in memory for 12 hours (services/exchangeRates.js).
 app.get('/api/exchange-rates', require('./services/exchangeRates').handler);
 
-// ── POST /api/create-checkout-session: buy an access period (one-time) ──
-// body: { plan: 'flex' | 'monthly' | 'quarterly' | 'semiannual' | 'annual' }.
+// ── POST /api/create-checkout-session: Monthly (subscription) or Annual (one-time) ──
+// body: { plan: 'monthly' | 'annual' }. Flex, Quarterly and Semi-Annual are retired (410).
 // Identity comes from the signed-in session only. Nothing is granted here:
 // access and credits follow the confirmed payment (services/purchases.js).
 app.post('/api/create-checkout-session', async (req, res) => {
@@ -2507,19 +2513,20 @@ app.post('/api/create-checkout-session', async (req, res) => {
   }
   if (pricing.LEGACY_PLANS.includes(plan)) return res.status(410).json({ error: 'This plan is no longer offered. Choose one of the current plans.', code: 'PLAN_RETIRED' });
   if (!pricing.planById(plan)) return res.status(400).json({ error: 'Choose a valid plan.', code: 'UNKNOWN_PLAN' });
+  if (!pricing.isSellable(plan)) return res.status(410).json({ error: 'This plan is no longer offered. Choose Monthly or Annual.', code: 'PLAN_RETIRED' });
   if (!analytics.allow('checkout:' + user.id, 6, 60e3)) return res.status(429).json({ error: 'Too many checkout attempts. Try again in a minute.', code: 'CHECKOUT_RATE_LIMITED' });
   try {
-    const r = await purchases.createCheckout({
+    const r = await (pricing.PLANS[plan].billing === 'subscription' ? subscriptions : purchases).createCheckout({
       user, planId: plan, source: (req.body && req.body.source) || null,
       // session_id lets the app confirm this payment directly
       // (/api/billing/sync-checkout) even if a webhook is delayed. Always the
       // app (https://joincamo.com/app in production), never the API host.
       ...purchases.checkoutReturnUrls(),
     });
-    onboarding.recordEvent({ name: 'checkout_started', userId: user.id, props: { plan } });
+    onboarding.recordEvent({ name: 'checkout_started', userId: user.id, props: { plan, intro: !!r.intro } });
     res.json({ url: r.url });
   } catch (err) {
-    if (err instanceof purchases.PurchaseError) return res.status(err.status).json({ error: err.message, code: err.code });
+    if (err instanceof purchases.PurchaseError || err instanceof subscriptions.SubscriptionError) return res.status(err.status).json({ error: err.message, code: err.code });
     console.error('[Checkout] could not create checkout:', err.message, '| type:', err.type || '-', '| code:', err.code || '-');
     res.status(500).json({ error: 'Secure checkout couldn’t be opened. Nothing was charged — please try again.', code: 'CHECKOUT_FAILED' });
   }
@@ -2579,7 +2586,14 @@ app.get('/api/get-subscription', async (req, res) => {
       access_plan:         data.access_plan || null,
       purchases:           [],
       grants:              [],
+      // CAMO Monthly (services/subscriptions.js), read from Stripe: renews,
+      // trial, period end, scheduled end. null without one.
+      subscription:        null,
     };
+    if (data.stripe_subscription_id && !pricing.LEGACY_PLANS.includes(out.subscription_status)) {
+      try { out.subscription = await subscriptions.stateFor(user.id); if (out.subscription) out.billing = 'subscription'; }
+      catch (e) { console.warn('[GetSubscription] subscription state unavailable:', e.code || e.message); }
+    }
     try { const h = await purchases.historyFor(user.id); out.purchases = h.purchases; out.grants = h.grants; }
     catch (e) { console.warn('[GetSubscription] purchase history unavailable:', e.message); }
 
@@ -2666,6 +2680,16 @@ app.post('/api/schedule-plan-change', requireSubscription, async (req, res) => {
   if (plan === currentPlan) return res.json({ ok: true, message: 'Already on this plan' });
   // A period plan was paid once and never renews: there is nothing to cancel,
   // and its access must run to the end the customer paid for.
+  // CAMO Monthly: stop renewing at the end of the paid month (or the trial).
+  if (currentPlan === 'paid' && subId) {
+    try {
+      const r = await subscriptions.cancelAtPeriodEnd(user.id);
+      if (r) return res.json({ ok: true, cancelScheduled: true, ends_at: r.endsAt });
+    } catch (err) {
+      console.error('[SchedulePlan] Monthly cancel failed, nothing changed:', err.message);
+      return res.status(502).json({ error: 'Could not cancel your subscription with the payment provider. Nothing was changed — please try again.', code: 'STRIPE_CANCEL_FAILED' });
+    }
+  }
   if (currentPlan === 'paid') return res.status(409).json({ error: 'Your plan doesn’t renew automatically, so there is nothing to cancel. Your access runs until the end of the period you bought.', code: 'NOTHING_TO_CANCEL' });
 
   // Upgrading from free to paid â€” tell client to use checkout

@@ -3,9 +3,18 @@
 // periods, credit allowances, instalments and the credit cost of every
 // paid action.
 //
-// Business model (2026-10-29): one product, the same functionality for every
-// paying customer, five access periods bought once and renewed manually
-// (no automatic renewal), and a credit allowance per period.
+// Business model (2026-12-18): one product, the same functionality for every
+// paying customer, and TWO plans for sale (SELLABLE):
+//   • Monthly — a subscription: €29 a month, renews automatically, cancel any
+//     time (access runs to the end of the paid month). A new customer's first
+//     14 days cost €1 (INTRO_OFFER: a Stripe free trial plus a one-time €1).
+//     services/subscriptions.js.
+//   • Annual — one payment for 12 months, no automatic renewal
+//     (services/purchases.js, unchanged).
+// Flex, Quarterly and Semi-Annual are retired: no longer sold, but kept here
+// so existing purchases, operator-assigned plans and history keep working.
+// Every paid period (a subscription month, the €1 trial, an Annual purchase)
+// is one row in purchases and is granted by the same fulfill_purchase().
 //
 // How the numbers were derived (C:\files\oriven-plans\2026-10-30-pricing-v2.md,
 // reproducible with 2026-10-30-pricing-model-v2.js):
@@ -90,16 +99,16 @@ const STRIPE_PRICE_IDS = priceIdsForMode(STRIPE_MODE);
 // id → { name, description, priceInclVat (EUR), months | days, credits, instalments, stripePriceId }
 // credits must divide evenly by instalments (each instalment is equal).
 const PLANS = {
-  flex:       { id: 'flex',       name: 'Flex',        priceInclVat: 17,  days: 14,  months: 0,  credits: 1050,  instalments: 1,
+  flex:       { id: 'flex',       name: 'Flex',        priceInclVat: 17,  days: 14,  months: 0,  credits: 1050,  instalments: 1,  billing: 'retired',
     description: 'Get full access to CAMO for 14 days. Explore AI-powered research, content creation, advertising and marketing automation.' },
-  monthly:    { id: 'monthly',    name: 'Monthly',     priceInclVat: 29,  days: 0,   months: 1,  credits: 1750,  instalments: 1,
-    description: 'Get full access to CAMO for one month. Plan, research, create and manage your marketing from one workspace.' },
-  quarterly:  { id: 'quarterly',  name: 'Quarterly',   priceInclVat: 78,  days: 0,   months: 3,  credits: 4800,  instalments: 3,
+  monthly:    { id: 'monthly',    name: 'Monthly',     priceInclVat: 29,  days: 0,   months: 1,  credits: 1750,  instalments: 1,  billing: 'subscription', interval: 'month',
+    description: 'Full access to CAMO, billed monthly. Renews automatically; cancel any time.' },
+  quarterly:  { id: 'quarterly',  name: 'Quarterly',   priceInclVat: 78,  days: 0,   months: 3,  credits: 4800,  instalments: 3,  billing: 'retired',
     description: 'Get full access to CAMO for three months. Build and improve your marketing strategy with AI-powered research, content creation and campaign tools.' },
-  semiannual: { id: 'semiannual', name: 'Semi-Annual', priceInclVat: 143, days: 0,   months: 6,  credits: 8850,  instalments: 6,
+  semiannual: { id: 'semiannual', name: 'Semi-Annual', priceInclVat: 143, days: 0,   months: 6,  credits: 8850,  instalments: 6,  billing: 'retired',
     description: 'Get full access to CAMO for six months. Manage and improve your marketing with AI-powered tools for research, content creation, campaigns and automation.' },
-  annual:     { id: 'annual',     name: 'Annual',      priceInclVat: 245, days: 0,   months: 12, credits: 15000, instalments: 12,
-    description: 'Get full access to CAMO for twelve months. Get a complete year of AI-powered marketing tools to research, plan, create and manage your campaigns.' },
+  annual:     { id: 'annual',     name: 'Annual',      priceInclVat: 245, days: 0,   months: 12, credits: 15000, instalments: 12, billing: 'once',
+    description: 'Full access to CAMO for twelve months. One payment; it does not renew automatically.' },
 };
 Object.keys(PLANS).forEach((id) => { PLANS[id].stripePriceId = STRIPE_PRICE_IDS[id]; });
 
@@ -148,6 +157,9 @@ function stripePriceStatus() {
   return PLAN_ORDER.map((id) => ({ planId: id, priceId: PLANS[id].stripePriceId, problem: priceIdProblem(PLANS[id].stripePriceId) }));
 }
 const PLAN_ORDER = ['flex', 'monthly', 'quarterly', 'semiannual', 'annual'];
+// What can be bought now, in display order. Everything else is retired.
+const SELLABLE = ['monthly', 'annual'];
+function isSellable(id) { return SELLABLE.includes(id); }
 
 // Credit cost of every paid action (server-enforced; creditManager.FEATURE_COSTS).
 const FEATURE_COSTS = {
@@ -242,31 +254,29 @@ function periodLabel(plan) {
 // location at checkout (taxBehavior 'exclusive'). VAT_RATE / priceExVat()
 // above stay a planning assumption for the AI cost budget only.
 function publicPlans() {
-  return PLAN_ORDER.map((id) => {
+  return SELLABLE.map((id) => {
     const p = PLANS[id];
+    const o = INTRO_OFFER.enabled && INTRO_OFFER.planId === id ? { price: INTRO_OFFER.priceInclVat, days: INTRO_OFFER.days, credits: INTRO_OFFER.credits, firstTimeOnly: true } : null;
     return {
       id, name: p.name, description: p.description, price: p.priceInclVat, priceExVat: p.priceInclVat, taxBehavior: 'exclusive', vatAddedAtCheckout: true, currency: CURRENCY,
       months: p.months, days: p.days, credits: p.credits, instalments: p.instalments, creditsPerInstalment: creditsPerInstalment(p), teamSeats: p.teamSeats,
+      billing: p.billing, renewsAutomatically: p.billing === 'subscription', interval: p.interval || null, intro: o,
     };
   });
 }
 
-// Introductory offer: the FIRST Flex purchase costs €1 (before VAT). Mirrors
-// js/plans.js ORIVEN_INTRO_OFFER in the frontend (tests/pricing.test.js
-// fails when they differ). The discount is a Stripe promotion code, made by
-// the owner in Stripe (coupon "amount off = Flex price − €1", duration once,
-// restricted to the Flex product; promotion code "first-time order only").
-// Its id comes from STRIPE_FLEX_PROMO_ID (promo_…); without it, or with
-// enabled false, every Flex checkout is at the normal price.
-const INTRO_OFFER = { enabled: true, planId: 'flex', priceInclVat: 1 };
-const INTRO_PROMO_ENV = 'STRIPE_FLEX_PROMO_ID';
-function introPromotionCodeId(env) {
-  const v = String((env || process.env)[INTRO_PROMO_ENV] || '').trim();
-  return /^promo_[A-Za-z0-9]+$/.test(v) ? v : null;
-}
+// Introductory offer: a NEW customer's Monthly subscription starts with 14
+// days for €1 (before VAT): a Stripe free trial of the subscription plus a
+// one-time €1 charge on its first invoice (services/subscriptions.js). Those
+// 14 days carry their own credit allowance. Mirrors js/plans.js
+// ORIVEN_INTRO_OFFER in the frontend (tests/pricing.test.js fails when they
+// differ). "New" = no earlier paid purchase and no earlier subscription;
+// the server decides, never the browser.
+const INTRO_OFFER = { enabled: true, planId: 'monthly', priceInclVat: 1, days: 14, credits: 1050 };
+function introCents() { return Math.round(INTRO_OFFER.priceInclVat * 100); }
 
 module.exports = {
-  INTRO_OFFER, INTRO_PROMO_ENV, introPromotionCodeId,
+  INTRO_OFFER, introCents, SELLABLE, isSellable,
   VAT_RATE, CURRENCY, AI_COST_SHARE, PLANNING_COST_PER_CREDIT_EUR,
   PLANS, PLAN_ORDER, FEATURE_COSTS, CHAT_LIMITS,
   PAID_STATUSES, LEGACY_PLANS, LEGACY_ALLOWANCES, LEGACY_GRACE_DAYS, TEAM_SEATS, LEGACY_TEAM_SEATS, DEFAULT_TEAM_SEATS, teamSeatsFor,

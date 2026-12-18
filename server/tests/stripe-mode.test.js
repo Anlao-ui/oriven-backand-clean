@@ -53,6 +53,7 @@ const fresh = (mod) => { delete require.cache[require.resolve(mod)]; return requ
   process.env.STRIPE_SECRET_KEY = 'sk_test_' + 'x'.repeat(24);
   pricing = fresh('../services/pricing');
   const purchases = fresh('../services/purchases');
+  require('./helpers/oneTimeEngine').allOneTime(pricing, true); // the one-time engine, every period length
   const { BASE, adapter, priceFor, installTestPrices, makeStripe } = require('./helpers/pgPayments');
   const prices = installTestPrices(pricing);
   Object.values(prices).forEach((p) => { p.livemode = false; });

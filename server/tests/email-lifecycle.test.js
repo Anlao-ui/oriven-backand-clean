@@ -59,9 +59,9 @@ const P = (id, created, extra) => Object.assign({ id, email: id + '@example.inva
   const rq = T.render('first_ad_reminder', { plan: 'paid', period: 'quarterly', hasAccess: true }, CTX);
   check('first-ad reminder (Quarterly): its credits and period', /Quarterly plan includes 4,800 credits for 3 months/.test(rq.text));
   const rf = T.render('first_ad_reminder', { plan: 'free' }, CTX);
-  check('first-ad reminder (no access): where plans start, no free promise', /Plans start at €17 for 14 days/.test(rf.html) && /Plans start at €17 for 14 days/.test(rf.text) && !/free/i.test(rf.html + rf.text));
+  check('first-ad reminder (no access): where plans start (14 days for €1, then €29 a month), no free promise', /Start with 14 days for €1, then €29 a month; cancel any time/.test(rf.html) && /Start with 14 days for €1, then €29 a month/.test(rf.text) && !/free/i.test(rf.html + rf.text));
   const rx = T.render('first_ad_reminder', { plan: 'paid', period: 'monthly', hasAccess: false }, CTX);
-  check('first-ad reminder (expired access): no plan credits promised', !/plan includes/.test(rx.text) && /Plans start at/.test(rx.text));
+  check('first-ad reminder (expired access): no plan credits promised', !/plan includes/.test(rx.text) && /Start with 14 days for €1/.test(rx.text));
 
   // Plan facts match billing and entitlements.
   const CM = require(H.SERVER_DIR + '/services/creditManager.js');
@@ -74,7 +74,7 @@ const P = (id, created, extra) => Object.assign({ id, email: id + '@example.inva
   check('Priority Support promised exactly where the entitlement exists', ['paid', 'starter', 'creator', 'professional'].every((k) => /Priority Support/.test(po(k)) === ENT[k].prioritySupport));
   check('Automations (formerly Autopilot) named, no leftover Autopilot copy, no AI or platform promises', ['starter', 'creator', 'professional'].every((k) => /Automations/.test(po(k)) && !/Autopilot/.test(po(k)) && !/AI[^<]*Automations|Automations[^<]*AI/.test(po(k))));
   const ue = T.render('upgrade_education', { action: 'research' }, CTX);
-  check('plans email: all five plans, prices excl. VAT (added at checkout), English number format, no auto-renewal', ['Flex: €17 for 14 days, 1,050 credits', 'Annual: €245 for 12 months, 15,000 credits'].every((t) => ue.html.includes(t)) && /prices excl\. VAT — the VAT for your location is added at checkout/.test(ue.html) && !/include VAT/i.test(ue.html + ue.text) && /Nothing renews automatically/.test(ue.html) && !/1\.000|Starter|Free/.test(ue.html + ue.text));
+  check('plans email: Monthly and Annual, prices excl. VAT (added at checkout), English number format, how each renews', ['Monthly: €29 a month, cancel any time, 1,750 credits a month', 'Annual: €245 once for 12 months, no automatic renewal, 15,000 credits'].every((t) => ue.html.includes(t)) && !/Flex|Quarterly|Semi-Annual/.test(ue.html) && /prices excl\. VAT — the VAT for your location is added at checkout/.test(ue.html) && !/include VAT/i.test(ue.html + ue.text) && /cancel any time/.test(ue.html) && !/1\.000|Starter|Free/.test(ue.html + ue.text));
   const pq = T.render('paid_onboarding', { plan: 'paid', period: 'semiannual', accessExpiresAt: '2027-04-30T10:00:00Z' }, CTX);
   check('paid onboarding (Semi-Annual): credits, access end, no auto-renewal, no "cancel" wording', /Welcome to Semi-Annual/.test(pq.html) && /8,850 credits for 6 months/.test(pq.text) && /until 30 April 2027/.test(pq.text) && /doesn’t renew automatically/.test(pq.text) && !/cancel/i.test(pq.text));
   const all = Object.keys(T.TEMPLATES).map((k) => T.render(k, { firstName: 'Sam', plan: 'starter', kind: 'create', action: 'research', verifyUrl: 'https://joincamo.com/app?verify_token=abc' }, Object.assign({ postalAddress: 'Oriven · Street 1, Town' }, CTX)));

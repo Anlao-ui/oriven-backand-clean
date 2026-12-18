@@ -334,7 +334,7 @@ async function reconcileOverdue(profile) {
 
 module.exports = {
   init, ACTIVE, LIVE, REVOKE, planOf, periodOf, priceIdOf, scheduledCancelIso,
-  profileBySubscription, applySubscription, claimEvent, finishEvent, legacyEntitlement,
+  profileBySubscription, linkFromMetadata, applySubscription, claimEvent, finishEvent, legacyEntitlement,
   onCheckoutCompleted, onSubscriptionUpdated, onSubscriptionDeleted, onInvoicePaid, onInvoicePaymentFailed, reconcileOverdue,
   _resetForTests: () => { _eventsTable = 'unknown'; },
 };

@@ -55,7 +55,7 @@ const INCLUDED = [
 const PLAN_INTRO = {};
 pricing.PLAN_ORDER.forEach((id) => {
   const pl = pricing.planById(id);
-  PLAN_INTRO[id] = { name: pl.name, price: pricing.priceLabel(pl), period: pricing.periodLabel(pl), credits: pl.credits, unlocks: INCLUDED };
+  PLAN_INTRO[id] = { id, name: pl.name, price: pricing.priceLabel(pl), period: pricing.periodLabel(pl), credits: pl.credits, billing: pl.billing, unlocks: INCLUDED };
 });
 PLAN_INTRO.starter = { name: 'Starter', legacy: true, credits: pricing.LEGACY_ALLOWANCES.starter, unlocks: INCLUDED };
 PLAN_INTRO.creator = { name: 'Creator', legacy: true, credits: pricing.LEGACY_ALLOWANCES.creator, unlocks: INCLUDED };
@@ -65,7 +65,15 @@ const planOf = (k, period) => (k === 'paid' ? PLAN_INTRO[period] || null : PLAN_
 const creditLine = (plan) => plan.legacy
   ? `${fmt(plan.credits)} credits a month for Create, Research and more`
   : `${fmt(plan.credits)} credits for ${plan.period}, for Create, Research and more`;
-const fromPrice = () => pricing.priceLabel(pricing.planById(pricing.PLAN_ORDER[0]));
+// Where a new customer starts: Monthly's €1 first 14 days (2026-12-18).
+const introLabel = () => (pricing.INTRO_OFFER && pricing.INTRO_OFFER.enabled ? '€' + pricing.INTRO_OFFER.priceInclVat : pricing.priceLabel(pricing.PLANS.monthly));
+const startLine = () => (pricing.INTRO_OFFER && pricing.INTRO_OFFER.enabled
+  ? `Start with 14 days for ${introLabel()}, then ${pricing.priceLabel(pricing.PLANS.monthly)} a month; cancel any time. Or pay ${pricing.priceLabel(pricing.PLANS.annual)} once for a year`
+  : `Monthly is ${pricing.priceLabel(pricing.PLANS.monthly)} a month; cancel any time. Or pay ${pricing.priceLabel(pricing.PLANS.annual)} once for a year`);
+// The plans for sale, one line each.
+const saleRows = (sep) => pricing.SELLABLE.map((id) => PLAN_INTRO[id]).map((pl) => pl.id === 'monthly'
+  ? `${pl.name}${sep}${pl.price} a month, cancel any time${sep}${fmt(pl.credits)} credits a month`
+  : `${pl.name}${sep}${pl.price} once for ${pl.period}, no automatic renewal${sep}${fmt(pl.credits)} credits`);
 const planList = (plan) => [creditLine(plan)].concat(plan.unlocks);
 
 // ── Building blocks ─────────────────────────────────────────────────
@@ -232,7 +240,7 @@ const TEMPLATES = {
     const paid = d.hasAccess ? planOf(d.plan, d.period) : null;
     const planLine = paid
       ? `Your ${paid.name} plan includes ${creditLine(paid)}.`
-      : `Plans start at ${fromPrice()} for 14 days of full access, renewed only when you choose.`;
+      : `${startLine()}.`;
     const body =
       p(`You haven’t created your first ad yet. It takes a few minutes, and you stay in control of what gets published.`) +
       steps([
@@ -296,16 +304,16 @@ const TEMPLATES = {
   upgrade_education(d, ctx) {
     const plans = ctx.appUrl + '?plans=1';
     const what = d.action === 'research' ? 'Research' : d.action === 'image' ? 'ad images' : 'campaign builds';
-    const rows = pricing.PLAN_ORDER.map((id) => PLAN_INTRO[id]).map((pl) => `${pl.name}: ${pl.price} for ${pl.period}, ${fmt(pl.credits)} credits`);
+    const rows = saleRows(': ').map((r) => r.replace(/: (€[^:]*?): /, ': $1, '));
     const body =
-      p(`You’ve tried to use ${esc(what)} a few times. It needs a CAMO plan. Every plan includes the same features; they differ only in how long they run and how many credits they include.`) +
+      p(`You’ve tried to use ${esc(what)} a few times. It needs a CAMO plan. Both plans include the same features; they differ only in how you pay.`) +
       panel('Plans (prices excl. VAT — the VAT for your location is added at checkout)', checks(rows.map(esc))) +
       panel('Included in every plan', checks(INCLUDED.map(esc))) +
-      p(`You pay once per period. Nothing renews automatically: when the period ends, you choose whether to continue.`, 'font-size:15px') +
+      p(`${esc(startLine())}.`, 'font-size:15px') +
       button('Compare plans', plans);
     return make({ category: 'marketing', subject: 'CAMO plans, side by side', eyebrow: 'Plans', heading: 'Pick the period that fits',
-      preheader: `From ${fromPrice()} for 14 days. Same features in every plan, no automatic renewal.`, body, ctx, why: WHY.product,
-      text: `Pick the period that fits\n\nYou’ve tried to use ${what} a few times. It needs a CAMO plan. Every plan includes the same features.\n\nPlans (prices excl. VAT — the VAT for your location is added at checkout):\n- ${rows.join('\n- ')}\n\nIncluded in every plan:\n- ${INCLUDED.join('\n- ')}\n\nYou pay once per period. Nothing renews automatically.\n\nCompare plans: ${plans}` });
+      preheader: `${startLine()}.`, body, ctx, why: WHY.product,
+      text: `Pick the period that fits\n\nYou’ve tried to use ${what} a few times. It needs a CAMO plan. Every plan includes the same features.\n\nPlans (prices excl. VAT — the VAT for your location is added at checkout):\n- ${rows.join('\n- ')}\n\nIncluded in every plan:\n- ${INCLUDED.join('\n- ')}\n\n${startLine()}.\n\nCompare plans: ${plans}` });
   },
 
   // 6 — Paid customer onboarding (service). Only what the plan really has.
@@ -314,7 +322,9 @@ const TEMPLATES = {
     const until = d.accessExpiresAt ? new Date(d.accessExpiresAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Amsterdam' }) : null;
     const manage = plan.legacy
       ? 'Manage or cancel your subscription anytime in Settings → Subscription.'
-      : `Your access runs${until ? ' until ' + until : ' for ' + plan.period}. It doesn’t renew automatically; you can extend it anytime in Settings → Subscription.`;
+      : plan.billing === 'subscription'
+        ? 'Your plan renews monthly until you cancel. You can cancel anytime in Settings → Plan; your access then runs until the end of what you paid for.'
+        : `Your access runs${until ? ' until ' + until : ' for ' + plan.period}. It doesn’t renew automatically; you can choose a plan again anytime in Settings → Plan.`;
     const body =
       p(`Thanks for choosing ${plan.name}. Your plan is active, and everything below is ready to use now.`) +
       panel(`Your ${plan.name} plan`, checks(planList(plan).map(esc))) +
@@ -406,12 +416,12 @@ function darkLayout({ heading, preheader, body, ctx, why }) {
 // PLAN_INTRO (services/pricing.js): never typed here.
 function campaignAccessPlans(d, ctx) {
   const url = d.ctaUrl || ctx.appUrl + '?plans=1';
-  const rows = pricing.PLAN_ORDER.map((id) => PLAN_INTRO[id]).map((pl) => `${pl.name} · ${pl.price} · ${pl.period} · ${fmt(pl.credits)} credits`);
+  const rows = saleRows(' · ');
   const body =
     dp('Hi there,') +
     dp('You’ve already taken the first step by joining CAMO.') +
     dp('CAMO gives you the full advertising workflow in one place: research your market, create advertising content, launch campaigns and manage them with Automations.') +
-    dp(`Every plan includes every feature. You choose how long you want access, from ${fromPrice()} for 14 days, and you pay once: nothing renews automatically.`) +
+    dp(`Every plan includes every feature. ${esc(startLine())}.`) +
     `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:6px 0 18px"><tr><td style="border:1px solid ${D.line};border-radius:14px;padding:18px 20px 8px">` +
     `<p style="margin:0 0 12px;font-family:${SANS};font-size:12px;font-weight:600;letter-spacing:1.2px;text-transform:uppercase;color:${C.lime}">Plans · prices excl. VAT, added at checkout</p>` +
     rows.map((t) => `<p style="margin:0 0 10px;font-family:${SANS};font-size:15px;line-height:1.45;color:${D.body}"><span style="color:${C.lime};font-weight:700">&#10003;</span>&nbsp;&nbsp;${esc(t)}</p>`).join('') +
@@ -419,9 +429,9 @@ function campaignAccessPlans(d, ctx) {
     button('See the plans', url) +
     dp('The CAMO Team', 'margin-top:20px;color:' + D.ink);
   const why = 'You’re receiving this because you turned on marketing emails in your CAMO settings.';
-  const text = `Hi there,\n\nYou’ve already taken the first step by joining CAMO.\n\nCAMO gives you the full advertising workflow in one place: research your market, create advertising content, launch campaigns and manage them with Automations.\n\nEvery plan includes every feature. You choose how long you want access, from ${fromPrice()} for 14 days, and you pay once: nothing renews automatically.\n\nPlans (prices excl. VAT — the VAT for your location is added at checkout):\n- ${rows.join('\n- ')}\n\nSee the plans: ${url}\n\nThe CAMO Team` +
+  const text = `Hi there,\n\nYou’ve already taken the first step by joining CAMO.\n\nCAMO gives you the full advertising workflow in one place: research your market, create advertising content, launch campaigns and manage them with Automations.\n\nEvery plan includes every feature. ${startLine()}.\n\nPlans (prices excl. VAT — the VAT for your location is added at checkout):\n- ${rows.join('\n- ')}\n\nSee the plans: ${url}\n\nThe CAMO Team` +
     `\n\n—\n${why}` + (ctx.unsubscribeUrl ? `\nUnsubscribe: ${ctx.unsubscribeUrl}` : '') + `\n${ctx.postalAddress || 'CAMO'} · support@joincamo.com`;
-  return { category: 'marketing', subject: 'Ready to do more with CAMO?', html: darkLayout({ heading: 'Ready to do more with CAMO?', preheader: `The full advertising workflow, from ${fromPrice()} for 14 days.`, body, ctx, why }), text };
+  return { category: 'marketing', subject: 'Ready to do more with CAMO?', html: darkLayout({ heading: 'Ready to do more with CAMO?', preheader: `The full advertising workflow. ${startLine()}.`, body, ctx, why }), text };
 }
 TEMPLATES.campaign_access_plans = campaignAccessPlans;
 

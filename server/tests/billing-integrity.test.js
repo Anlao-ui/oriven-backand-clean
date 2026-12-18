@@ -216,15 +216,15 @@ const invoice = (sub, reason, extra) => Object.assign({ id: 'in_' + Math.random(
 
   out('\nA/B. Checkout identity');
   reset();
-  r = await call('POST', '/api/create-checkout-session', 'tok_uA', { plan: 'monthly', userId: 'uB', userEmail: 'uB@example.invalid' });
+  r = await call('POST', '/api/create-checkout-session', 'tok_uA', { plan: 'annual', userId: 'uB', userEmail: 'uB@example.invalid' });
   check('A sends userId of B → 403 IDENTITY_MISMATCH, no Checkout created', r.status === 403 && r.body.code === 'IDENTITY_MISMATCH' && stripeCalls('checkout.create').length === 0, r);
-  r = await call('POST', '/api/create-checkout-session', 'tok_uA', { plan: 'monthly', userEmail: 'attacker@example.invalid' });
+  r = await call('POST', '/api/create-checkout-session', 'tok_uA', { plan: 'annual', userEmail: 'attacker@example.invalid' });
   let cp = (stripeCalls('checkout.create')[0] || [])[1] || {};
   const purchaseA = rows('purchases').find((x) => x.user_id === 'uA');
   check('A without body userId → one-time payment bound to A (client_reference_id, metadata, payment metadata)', r.status === 200 && cp.mode === 'payment' && cp.client_reference_id === 'uA' && cp.metadata.userId === 'uA' && cp.payment_intent_data.metadata.userId === 'uA' && !cp.subscription_data, cp);
-  check('…a pending purchase row with the plan terms from services/pricing.js, linked to the session', purchaseA && purchaseA.status === 'pending' && purchaseA.plan_id === 'monthly' && purchaseA.price_incl_vat_cents === PRICING.priceInclVatCents(PRICING.PLANS.monthly) && purchaseA.credits_total === PRICING.PLANS.monthly.credits && purchaseA.stripe_checkout_session_id && cp.metadata.purchaseId === purchaseA.id, purchaseA);
-  const monthlyPrice = TEST_PRICES[PRICING.PLANS.monthly.stripePriceId];
-  check('…charged with Monthly’s own Stripe Price, verified first: €29 before VAT (tax_behavior exclusive; Stripe Tax adds VAT on top), EUR, one-time', cp.line_items[0].price === PRICING.PLANS.monthly.stripePriceId && !cp.line_items[0].price_data && monthlyPrice.unit_amount === 2900 && monthlyPrice.currency === 'eur' && monthlyPrice.tax_behavior === 'exclusive' && monthlyPrice.type === 'one_time' && stripeCalls('price.retrieve').length >= 1);
+  check('…a pending purchase row with the plan terms from services/pricing.js, linked to the session', purchaseA && purchaseA.status === 'pending' && purchaseA.plan_id === 'annual' && purchaseA.price_incl_vat_cents === PRICING.priceInclVatCents(PRICING.PLANS.annual) && purchaseA.credits_total === PRICING.PLANS.annual.credits && purchaseA.stripe_checkout_session_id && cp.metadata.purchaseId === purchaseA.id, purchaseA);
+  const annualPrice = TEST_PRICES[PRICING.PLANS.annual.stripePriceId];
+  check('…charged with Annual’s own Stripe Price, verified first: €245 before VAT (tax_behavior exclusive; Stripe Tax adds VAT on top), EUR, one-time', cp.line_items[0].price === PRICING.PLANS.annual.stripePriceId && !cp.line_items[0].price_data && annualPrice.unit_amount === 24500 && annualPrice.currency === 'eur' && annualPrice.tax_behavior === 'exclusive' && annualPrice.type === 'one_time' && stripeCalls('price.retrieve').length >= 1);
   check('client-supplied email is ignored (verified account email used)', cp.customer_email === 'uA@example.invalid' && !JSON.stringify(cp).includes('attacker'), cp.customer_email);
   check('Stripe Tax settings kept on the session (automatic tax, billing address, tax id)', cp.automatic_tax && cp.automatic_tax.enabled === true && cp.billing_address_collection === 'required' && cp.tax_id_collection.enabled === true);
   S.calls.length = 0;
@@ -233,10 +233,10 @@ const invoice = (sub, reason, extra) => Object.assign({ id: 'in_' + Math.random(
   r = await call('POST', '/api/create-checkout-session', 'tok_uA', { plan: 'lifetime' });
   check('an unknown plan → 400 UNKNOWN_PLAN, no Checkout', r.status === 400 && r.body.code === 'UNKNOWN_PLAN' && !stripeCalls('checkout.create').length, r);
   S.calls.length = 0;
-  r = await call('POST', '/api/create-checkout-session', 'tok_uB', { plan: 'quarterly' });
+  r = await call('POST', '/api/create-checkout-session', 'tok_uB', { plan: 'annual' });
   check('B still has a running monthly subscription → 409 LEGACY_SUBSCRIPTION_ACTIVE (it would renew next to the new access)', r.status === 409 && r.body.code === 'LEGACY_SUBSCRIPTION_ACTIVE' && stripeCalls('checkout.create').length === 0, r);
   prof('uB').access_expires_at = new Date(Date.now() - DAY).toISOString(); S.calls.length = 0;
-  r = await call('POST', '/api/create-checkout-session', 'tok_uB', { plan: 'quarterly' });
+  r = await call('POST', '/api/create-checkout-session', 'tok_uB', { plan: 'annual' });
   cp = (stripeCalls('checkout.create')[0] || [])[1] || {};
   check('returning customer (old sub canceled) → reuses THEIR Stripe customer, with customer_update for tax', r.status === 200 && cp.customer === 'cus_B' && cp.customer_update && cp.customer_update.address === 'auto' && !('customer_email' in cp), cp);
 
@@ -421,7 +421,7 @@ const invoice = (sub, reason, extra) => Object.assign({ id: 'in_' + Math.random(
   S.sessions.cs_live_UNPAID00000001 = checkoutSession('uM', S.subs.sub_U, { id: 'cs_live_UNPAID00000001', payment_status: 'unpaid' });
   r = await call('POST', '/api/billing/sync-checkout', 'tok_uM', { session_id: 'cs_live_UNPAID00000001' });
   check('unpaid session → nothing granted (skipped)', r.status === 200 && r.body.skipped === 'payment_unpaid' && prof('uM').subscription_status === 'creator');
-  r = await call('POST', '/api/create-checkout-session', 'tok_uA', { plan: 'flex' });
+  r = await call('POST', '/api/create-checkout-session', 'tok_uA', { plan: 'annual' });
   check('success URL carries the session id placeholder for the sync', stripeCalls('checkout.create').length === 0 || /session_id=\{CHECKOUT_SESSION_ID\}/.test(stripeCalls('checkout.create').slice(-1)[0][1].success_url));
   reset();
   r = await call('POST', '/api/create-checkout-session', 'tok_uA', { plan: 'annual' });
@@ -429,7 +429,7 @@ const invoice = (sub, reason, extra) => Object.assign({ id: 'in_' + Math.random(
 
   out('\nPeriod plans: public prices and the account view');
   r = await call('GET', '/api/pricing');
-  check('GET /api/pricing (no sign-in needed): the five plans and action costs from services/pricing.js, manual renewal', r.status === 200 && r.body.plans.map((p) => p.id).join() === PRICING.PLAN_ORDER.join() && JSON.stringify(r.body.featureCosts) === JSON.stringify(PRICING.FEATURE_COSTS) && r.body.renewal === 'manual' && r.body.vatRate === 0.21, r.body);
+  check('GET /api/pricing (no sign-in needed): Monthly (renews) and Annual (once), action costs from services/pricing.js, the €1 offer', r.status === 200 && r.body.plans.map((p) => p.id).join() === 'monthly,annual' && r.body.plans[0].renewsAutomatically === true && r.body.plans[1].renewsAutomatically === false && JSON.stringify(r.body.featureCosts) === JSON.stringify(PRICING.FEATURE_COSTS) && r.body.intro && r.body.intro.planId === 'monthly' && r.body.vatRate === 0.21, r.body);
   reset();
   const until = new Date(Date.now() + 40 * DAY).toISOString();
   Object.assign(prof('uA'), { subscription_status: 'paid', access_plan: 'quarterly', access_expires_at: until, credits_balance: 1600 });
@@ -442,35 +442,15 @@ const invoice = (sub, reason, extra) => Object.assign({ id: 'in_' + Math.random(
   r = await call('POST', '/api/select-free-plan', 'tok_uA', {});
   check('POST /api/select-free-plan → 410 FREE_PLAN_RETIRED', r.status === 410 && r.body.code === 'FREE_PLAN_RETIRED');
 
-  out('\nIntroductory offer: the first Flex purchase for €1');
+  out('\nIntroductory offer: Monthly’s first 14 days for €1');
   {
     reset();
     require(path.join(SERVER_DIR, 'services/purchases.js'))._resetForTests();
-    const flexPrice = TEST_PRICES[PRICING.PLANS.flex.stripePriceId];
-    S.promo = { id: 'promo_BIflex', object: 'promotion_code', active: true, livemode: false, customer: null, max_redemptions: null, times_redeemed: 0, restrictions: { first_time_transaction: true }, coupon: 'coupon_BIflex' };
-    S.coupon = { id: 'coupon_BIflex', object: 'coupon', valid: true, amount_off: 1600, percent_off: null, currency: 'eur', duration: 'once', applies_to: { products: [flexPrice.product] } };
-    process.env.STRIPE_FLEX_PROMO_ID = 'promo_BIflex';
     const last = () => (stripeCalls('checkout.create').slice(-1)[0] || [])[1] || {};
-    let ri = await call('POST', '/api/create-checkout-session', 'tok_uA', { plan: 'flex' });
-    check('a free account’s first Flex checkout carries the verified promotion code (automatic) and the offer in its metadata', ri.status === 200 && JSON.stringify(last().discounts) === JSON.stringify([{ promotion_code: 'promo_BIflex' }]) && last().metadata.introPromotionCode === 'promo_BIflex' && last().metadata.introDiscountCents === '1600' && last().line_items[0].price === PRICING.PLANS.flex.stripePriceId, last());
-    ri = await call('POST', '/api/create-checkout-session', 'tok_uA', { plan: 'monthly' });
-    check('…Monthly for the same account: no discount', ri.status === 200 && !last().discounts && !last().metadata.introPromotionCode, last());
-    ri = await call('POST', '/api/create-checkout-session', 'tok_uM', { plan: 'flex' });
-    check('…a legacy (manually granted Creator) account: Flex at the normal price', ri.status === 200 && !last().discounts, last());
-    rows('purchases').push({ id: 'pBI-paid', user_id: 'uA', plan_id: 'flex', status: 'paid', created_at: new Date().toISOString() });
-    ri = await call('POST', '/api/create-checkout-session', 'tok_uA', { plan: 'flex' });
-    check('…once the account has a paid purchase, Flex is at the normal price', ri.status === 200 && !last().discounts, last());
-    rows('purchases').splice(rows('purchases').findIndex((x) => x.id === 'pBI-paid'), 1);
-    S.refuseDiscount = true;
-    const before = stripeCalls('checkout.create').length;
-    // (a fresh free account: uA has reached the per-minute checkout limit)
-    rows('profiles').push(P('uI', 'free')); TOKENS.tok_uI = { id: 'uI', email: 'uI@example.invalid' };
-    ri = await call('POST', '/api/create-checkout-session', 'tok_uI', { plan: 'flex' });
-    const made = stripeCalls('checkout.create').slice(before).map((c) => c[1]);
-    check('Stripe refuses the code → retried once without it: checkout opens at the normal Flex price', ri.status === 200 && made.length === 2 && !!made[0].discounts && !made[1].discounts && !made[1].metadata.introPromotionCode, { status: ri.status, body: ri.body, made: made.map((m) => !!m.discounts) });
-    S.refuseDiscount = false;
-    delete process.env.STRIPE_FLEX_PROMO_ID;
-    S.promo = null; S.coupon = null;
+    let ri = await call('POST', '/api/create-checkout-session', 'tok_uA', { plan: 'monthly' });
+    check('a new account’s Monthly checkout: a subscription with a 14-day trial and a one-time €1, bound to the account', ri.status === 200 && last().mode === 'subscription' && last().subscription_data.trial_period_days === 14 && last().line_items.length === 2 && last().line_items[1].price_data.unit_amount === 100 && last().client_reference_id === 'uA' && last().subscription_data.metadata.userId === 'uA' && !last().discounts, last());
+    const pur = require(path.join(SERVER_DIR, 'services/purchases.js'));
+    check('…no €1 trial for a legacy (Creator) account or an account that had a subscription', (await pur.introEligible('uM', { subscription_status: 'creator' })) === false && (await pur.introEligible('uZ', { subscription_status: 'free', stripe_subscription_id: 'sub_old' })) === false);
   }
 
   out('\nPreserved behaviour');

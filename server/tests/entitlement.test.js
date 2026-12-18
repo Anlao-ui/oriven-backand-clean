@@ -21,6 +21,11 @@ const pricing = require(path.join(H.SERVER_DIR, 'services', 'pricing'));
 const entitlement = require(path.join(H.SERVER_DIR, 'services', 'entitlement'));
 const PG = require('./helpers/pgPayments');
 const TEST_PRICES = PG.installTestPrices(pricing);
+// Section F runs the one-time purchase engine for every period length; since
+// 2026-12-18 only Annual is sold that way (Monthly is a subscription, the
+// rest retired), so F switches all five to one-time for this process.
+const REAL_SELLABLE = pricing.SELLABLE.slice(), REAL_BILLING = Object.fromEntries(pricing.PLAN_ORDER.map((id) => [id, pricing.PLANS[id].billing]));
+function allOneTime(on) { pricing.SELLABLE.length = 0; (on ? pricing.PLAN_ORDER : REAL_SELLABLE).forEach((id) => pricing.SELLABLE.push(id)); pricing.PLAN_ORDER.forEach((id) => { pricing.PLANS[id].billing = on ? 'once' : REAL_BILLING[id]; }); }
 
 // ── accounts ──
 let n = 0;
@@ -158,6 +163,7 @@ const hook = (evt, type, s) => H.call('POST', '/api/stripe-webhook', null, JSON.
 
   // ── F. Payment activates; duplicates don't extend ──────────────
   log('\nF. Activation by the verified webhook only');
+  allOneTime(true);
   for (const id of pricing.PLAN_ORDER) {
     const u = account('expired', { access_plan: null });
     const k = CREATED.length;
@@ -184,6 +190,7 @@ const hook = (evt, type, s) => H.call('POST', '/api/stripe-webhook', null, JSON.
     check('F.' + id + ' repeated / extra events and the return-page sync never extend the access again', u.prof().access_expires_at === end1 && H.rows('purchases').filter((p) => p.user_id === u.id && p.status === 'paid').length === 1, { before: end1, after: u.prof().access_expires_at });
     void paid;
   }
+  allOneTime(false);
   const fake = account('expired');
   r = await call('POST', '/api/stripe-webhook', null, JSON.stringify({ id: 'evt_forged', type: 'checkout.session.completed', data: { object: { id: 'cs_test_forged000001', mode: 'payment', payment_status: 'paid', metadata: { userId: fake.id } } } }), { 'stripe-signature': 'forged' });
   check('F.forged an unsigned "paid" webhook → 400, nothing activated', r.status === 400 && (await ent(fake)).state === 'expired');

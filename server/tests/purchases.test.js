@@ -99,6 +99,7 @@ function adapter(pg) {
 
 // ── Stripe fake (with the plans' test Prices: tests/helpers/pgPayments.js) ──
 const pricing = require('../services/pricing');
+require('./helpers/oneTimeEngine').allOneTime(pricing, true); // the one-time engine, every period length (2026-12-18: only Annual is sold this way)
 const { installTestPrices, makeStripe } = require('./helpers/pgPayments');
 const TEST_PRICES = installTestPrices(pricing);
 const { stripe, S, paidSession } = makeStripe(TEST_PRICES);
