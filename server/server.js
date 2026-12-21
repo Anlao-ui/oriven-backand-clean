@@ -7890,6 +7890,7 @@ app.get('/app', function(req, res) {
 // GOOGLE ADS OAUTH
 // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 
+const googleAdsAccess      = require('./services/googleAdsAccess'); // closed for customers until Google verifies the app
 const GOOGLE_CLIENT_ID     = process.env.GOOGLE_CLIENT_ID     || '';
 const GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET || '';
 const GOOGLE_REDIRECT_URI  = process.env.GOOGLE_REDIRECT_URI
@@ -8164,6 +8165,7 @@ app.get('/api/google/auth-url', async (req, res) => {
   if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET) {
     return res.status(503).json({ error: 'Google OAuth not configured on server' });
   }
+  if (!(await googleAdsAccess.mayConnect(supabaseAdmin, user))) return res.status(403).json(googleAdsAccess.PENDING);
   const state = _googleOAuthStates.sign(user.id, user._ws && user._ws.id);
   const params = new URLSearchParams({
     client_id:     GOOGLE_CLIENT_ID,
@@ -8272,7 +8274,8 @@ app.get('/api/google/status', async (req, res) => {
   const { data, error } = await adConnections.get(user, 'google_ads');
 
   if (error) return res.status(500).json({ error: 'Database error' });
-  if (!data)  return res.json({ connected: false });
+  const canConnect = await googleAdsAccess.mayConnect(supabaseAdmin, user);
+  if (!data)  return res.json({ connected: false, connect_available: canConnect });
 
   let status = 'connected';
   if (data.token_expiry && new Date(data.token_expiry) < new Date() && !data.refresh_token) {
@@ -8298,6 +8301,7 @@ app.get('/api/google/status', async (req, res) => {
   res.json({
     connected:                        true,
     status,
+    connect_available:                canConnect,
     reauth_required:                  status === 'disconnected',
     google_email:                     data.google_email,
     connected_at:                      data.connected_at,
@@ -8493,6 +8497,7 @@ app.get('/auth/google', async (req, res) => {
       return res.redirect(frontendBase + '/app?google_error=invalid_token');
     }
     userId = data.user.id;
+    if (!(await googleAdsAccess.mayConnect(supabaseAdmin, data.user))) return res.redirect(frontendBase + '/app?google_error=not_available');
     onboarding.recordEvent({ name: 'advertising_account_connection_started', userId, props: { channel: 'google' } });
   } catch (err) {
     console.error('[Google OAuth] /auth/google token validation threw:', err.message);

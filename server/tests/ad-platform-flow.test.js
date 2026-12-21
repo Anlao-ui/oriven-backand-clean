@@ -17,7 +17,7 @@
 // No real account on any platform. RUN: node tests/ad-platform-flow.test.js
 // ════════════════════════════════════════════════════════════════
 const { boot, reporter } = require('./helpers/mockServer');
-const H = boot({ port: 5661, env: { META_APP_ID: 'meta-app', META_APP_SECRET: 'meta-secret', TIKTOK_APP_ID: 'tt-app', TIKTOK_APP_SECRET: 'tt-secret' } });
+const H = boot({ port: 5661, env: { META_APP_ID: 'meta-app', META_APP_SECRET: 'meta-secret', TIKTOK_APP_ID: 'tt-app', TIKTOK_APP_SECRET: 'tt-secret', GOOGLE_CLIENT_ID: 'g-client', GOOGLE_CLIENT_SECRET: 'g-secret', GOOGLE_ADS_VERIFIED: '', GOOGLE_ADS_ACCESS_EMAILS: '' } });
 const { check, log, done } = reporter();
 const oauthState = require('../services/oauthState');
 
@@ -221,6 +221,31 @@ const row = (uid, prov) => H.connView(uid, prov);
     const leaked = JSON.stringify((await H.call('GET', '/api/meta/status', TA)).body) + JSON.stringify((await H.call('GET', '/api/google/status', TA)).body);
     check('D.7 status answers never contain tokens', !/meta-long-token|"access_token"|"refresh_token"/.test(leaked));
     check('D.8 nothing outside the fakes was contacted', H.net.blocked.length === 0, H.net.blocked);
+  }
+
+  // ── E. Google Ads closed for customers until Google has verified the app ──
+  log('\nE. Google Ads: new connections closed during the review by Google');
+  {
+    const access = require(require('path').join(H.SERVER_DIR, 'services', 'googleAdsAccess'));
+    let r = await H.call('GET', '/api/google/auth-url', TB);
+    check('E.1 a customer gets no Google link (403 GOOGLE_ADS_PENDING), so never Google’s warning screen', r.status === 403 && r.body.code === 'GOOGLE_ADS_PENDING' && !r.body.url, r.body);
+    r = await H.call('GET', '/api/google/status', TB);
+    check('E.2 their status says connecting is not available', r.body.connected === false && r.body.connect_available === false, r.body);
+    const direct = await fetch('http://127.0.0.1:5661/auth/google?token=' + TB, { redirect: 'manual' });
+    check('E.3 the direct link /auth/google is closed too', /google_error=not_available/.test(direct.headers.get('location') || ''), direct.headers.get('location'));
+    r = await H.call('GET', '/api/google/auth-url', TA);
+    check('E.4 an account that already has a Google login can still reconnect', r.status === 200 && /accounts\.google\.com/.test(r.body.url || ''), r.body);
+    process.env.GOOGLE_ADS_ACCESS_EMAILS = ' Other@example.invalid, FLOW-B@example.invalid ';
+    r = await H.call('GET', '/api/google/auth-url', TB);
+    check('E.5 an address in GOOGLE_ADS_ACCESS_EMAILS may connect', r.status === 200 && !!r.body.url, r.body);
+    process.env.GOOGLE_ADS_ACCESS_EMAILS = '';
+    check('E.6 closed again without it', (await H.call('GET', '/api/google/auth-url', TB)).status === 403);
+    process.env.GOOGLE_ADS_VERIFIED = 'true';
+    r = await H.call('GET', '/api/google/auth-url', TB);
+    check('E.7 GOOGLE_ADS_VERIFIED=true opens it for everyone', r.status === 200 && !!r.body.url && (await H.call('GET', '/api/google/status', TB)).body.connect_available === true, r.body);
+    process.env.GOOGLE_ADS_VERIFIED = '';
+    check('E.8 the owner’s account may connect during the review', await access.mayConnect(null, { id: '6612d7c3-6643-4d3f-8fb8-a25f4dca7800' }));
+    check('E.9 no user → closed', !(await access.mayConnect(null, null)));
   }
   done();
 })().catch((e) => { process.stderr.write(String((e && e.stack) || e) + String.fromCharCode(10)); process.exitCode = 1; setTimeout(() => process.exit(1), 50); });
