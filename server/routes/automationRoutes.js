@@ -130,14 +130,14 @@ module.exports = function registerAutomationRoutes(app, d) {
         db.from('automation_approvals').select('id').eq('user_id', uid).eq('status', 'pending'),
         db.from('automation_executions').select('id, status, created_at, finished_at').eq('user_id', uid).gte('created_at', new Date(Date.now() - 7 * 86400e3).toISOString()).limit(2000),
         engine.getSettings(uid),
-        db.from('integrations').select('provider').eq('user_id', uid),
+        d.connectedProviders(uid),
       ]);
       for (const r of [rules, jobs, approvals, execs]) if (r.error) throw r.error;
       const live = (rules.data || []).filter((r) => !r.deleted_at).map(normalizeRule);
       const managed = new Set();
       live.filter((r) => r.enabled).forEach((r) => { if (r.scope.type === 'account') managed.add(r.platform + ':*'); else (r.scope.campaign_ids || []).forEach((id) => managed.add(r.platform + ':' + id)); });
       const ex = execs.data || [];
-      const providers = new Set((intg.data || []).map((i) => i.provider));
+      const providers = intg;
       const lastRun = ex.filter((e) => e.finished_at).map((e) => e.finished_at).sort().pop() || null;
       res.json({
         counts: {

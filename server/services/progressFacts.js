@@ -29,9 +29,19 @@ function classifyAsset(a) {
   return 'copy';
 }
 
+const adConnections = require('./adConnections');
+
 async function _rows(q) {
   try { const { data, error } = await q; return error ? [] : (data || []); }
   catch (_) { return []; }
+}
+
+// Platforms this account uses: its workspace's ad accounts (adConnections, where
+// connections are stored since 2026-12) plus rows still only in `integrations`.
+async function _connected(db, userId) {
+  const old = await _rows(db.from('integrations').select('provider').eq('user_id', userId));
+  try { return old.concat(Array.from(await adConnections.providersFor({ id: userId })).map((provider) => ({ provider }))); }
+  catch (_) { return old; }
 }
 
 // facts: { '<verifyKey>': count }. since: ISO time the plan began (results
@@ -41,7 +51,7 @@ async function collect(db, userId, sinceIso) {
   const f = {};
   const add = (k, n) => { f[k] = (f[k] || 0) + (n || 1); };
   const [integrations, assets, campaigns, rules, products, audiences, competitors] = await Promise.all([
-    _rows(db.from('integrations').select('provider').eq('user_id', userId)),
+    _connected(db, userId),
     _rows(db.from('creative_assets').select('kind, source_route, status, archived, created_at, content').eq('user_id', userId).gte('created_at', since).limit(1000)),
     _rows(db.from('campaigns').select('status, source, created_at').eq('user_id', userId).gte('created_at', since).limit(500)),
     _rows(db.from('automation_rules').select('id, created_at').eq('user_id', userId).gte('created_at', since).limit(500)),

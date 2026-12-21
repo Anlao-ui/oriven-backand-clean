@@ -223,6 +223,27 @@ const row = (uid, prov) => H.connView(uid, prov);
     check('D.8 nothing outside the fakes was contacted', H.net.blocked.length === 0, H.net.blocked);
   }
 
+  // ── D2. Launch reads the same connection as Ad Platforms ──
+  log('\nD2. The launch check sees connections made since workspaces (no integrations row)');
+  {
+    const C = { id: '00000000-0000-4000-8000-00000000f1c3', email: 'flow-c@example.invalid' }, TC = 'tok_flow_c';
+    H.TOKENS[TC] = C; H.rows('profiles').push({ id: C.id, email: C.email, subscription_status: 'starter', access_plan: 'annual', access_expires_at: new Date(Date.now() + 9e9).toISOString() });
+    const AC = require(require('path').join(H.SERVER_DIR, 'services', 'adConnections'));
+    let r = await H.call('GET', '/api/setup/google/status', TC);
+    check('D2.1 nothing connected → not connected', r.status === 200 && r.body.connected === false && r.body.ready === false, r.body);
+    const fresh = { access_token: 'gc', refresh_token: 'gr', token_expiry: new Date(Date.now() + 3600e3).toISOString() };
+    await AC.saveConnection({ userId: C.id, workspaceId: null, provider: 'google_ads', externalUserId: 'g-1', externalUserName: 'c@example.invalid', tokens: fresh, accounts: [{ customer_id: '5550001111', name: 'Only account', currency: 'EUR', is_manager: false, status: 'ENABLED' }] });
+    await H.call('POST', '/api/google/active-account', TC, { account_id: '5550001111' });
+    check('D2.2 the connection is not in the old table', !H.rows('integrations').some((x) => x.user_id === C.id));
+    r = await H.call('GET', '/api/setup/google/status', TC);
+    check('D2.3 the launch check says connected and ready, with the chosen account', r.status === 200 && r.body.connected === true && r.body.ready === true && r.body.steps.account.accountId === '5550001111', r.body);
+    r = await H.call('GET', '/api/setup/status', TC);
+    check('D2.4 so does the overview of all platforms', r.body.platforms.google.connected === true && r.body.platforms.meta.connected === false, r.body);
+    r = await H.call('GET', '/api/setup/google/status', TB);
+    check('D2.5 another user still sees nothing', r.body.connected === false, r.body);
+    check('D2.6 no tokens in the answer', !/"gc"|"gr"|access_token/.test(JSON.stringify((await H.call('GET', '/api/setup/google/status', TC)).body)));
+  }
+
   // ── E. Google Ads closed for customers until Google has verified the app ──
   log('\nE. Google Ads: new connections closed during the review by Google');
   {

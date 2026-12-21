@@ -7853,6 +7853,7 @@ const _automations = require('./routes/automationRoutes')(app, {
   activateCampaign: (userId, platform, campaignId) => _activateCampaign({ id: userId }, platform, campaignId),
   // Workspaces (2026-12): each rule/job runs in its workspace, on its campaign's own account.
   inWorkspace: _inWorkspaceOf, useAccount: _useAccount,
+  connectedProviders: (userId) => adConnections.providersFor({ id: userId }),
   targetCampaign: (platform, campaignId, adAccountId) => _targetCampaign(platform, campaignId, adAccountId),
   currentAccount: async (userId, platform) => { const r = await adConnections.resolveTarget({ id: userId }, _PLATFORM_PROVIDER[platform]); return r.entry ? r.entry.account.id : null; },
   platformHelpers: {
@@ -17893,6 +17894,7 @@ const _weeklyReports = require('./services/weeklyReport/runner').createRunner({
   db: supabaseAdmin, sender: emailSender, templates: emailTemplates, lifecycle: emailLifecycle,
   collect: require('./services/weeklyReport/collect').createCollector({
     db: supabaseAdmin,
+    connection: async (user, provider) => { const { data, error } = await adConnections.get({ id: user.id }, provider); if (error) throw error; return data; },
     helpers: { getGadsAccess: _getGadsAccess, gadsQuery: _gadsQuery, getMetaAccess: _getMetaAccess, metaFetch: _metaFetch,
       getTikTokAccess: _getTikTokAccess, tiktokFetch: _tiktokFetch, getPinterestAccess: _getPinterestAccess, pinterestApiRequest: _pinterestApiRequest },
     log: (m) => console.warn(m),

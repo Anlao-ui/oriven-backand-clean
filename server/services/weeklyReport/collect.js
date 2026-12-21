@@ -52,7 +52,8 @@ function metaPurchaseValue(actionValues) {
   return vals.length ? Math.max(...vals) : 0;
 }
 
-function createCollector({ db, helpers, log }) {
+// connection(user, provider): that platform's connection in the user's workspace, or null.
+function createCollector({ db, helpers, log, connection }) {
   log = log || (() => {});
   const h = helpers || {};
 
@@ -149,9 +150,14 @@ function createCollector({ db, helpers, log }) {
 
   // user: { id }. Returns one result per platform, in a fixed order.
   async function collect(user, period) {
-    const { data: rows, error } = await db.from('integrations').select('provider, active_ad_account').eq('user_id', user.id).in('provider', Object.values(PROVIDERS));
-    if (error) throw error;
-    const byProvider = {}; (rows || []).forEach((r) => { byProvider[r.provider] = r; });
+    const byProvider = {};
+    if (connection) {
+      for (const p of Object.values(PROVIDERS)) byProvider[p] = await connection(user, p);
+    } else {
+      const { data: rows, error } = await db.from('integrations').select('provider, active_ad_account').eq('user_id', user.id).in('provider', Object.values(PROVIDERS));
+      if (error) throw error;
+      (rows || []).forEach((r) => { byProvider[r.provider] = r; });
+    }
     return Promise.all(Object.keys(PROVIDERS).map(async (platform) => {
       const intg = byProvider[PROVIDERS[platform]];
       if (!intg) return { platform, status: 'not_connected' };

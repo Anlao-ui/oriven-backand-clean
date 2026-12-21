@@ -41,6 +41,7 @@
 // ════════════════════════════════════════════════════════════════
 
 const { PLATFORMS, getCapabilities } = require('./platformCapabilities');
+const adConnections = require('./adConnections');
 
 // Full state vocabulary (spec section 10) plus one phase-honest
 // addition: READY_LIMITED_VERIFICATION. The spec's own terminal state
@@ -339,23 +340,18 @@ const CHECKERS = Object.freeze({
 });
 
 /**
- * Fetch the stored integrations row for one platform and compute its
- * setup state. The ONLY database access in this whole module — a
- * plain SELECT against the same table/columns every platform's
- * existing OAuth code already reads and writes. No external API
- * calls, no new tables, no new columns.
+ * Read one platform's connection for the current workspace and compute its
+ * setup state. Reads through adConnections — the same source as Ad Platforms
+ * and publishing. (It used to read the old `integrations` table, where new
+ * connections are no longer stored: Launch said "not connected" for them.)
+ * No external API calls.
  */
 async function getSetupStatus(supabaseAdmin, userId, platform) {
   if (!PLATFORMS.includes(platform)) {
     throw new Error(`Unknown platform "${platform}" — expected one of ${PLATFORMS.join(', ')}`);
   }
   const provider = { meta: 'meta_ads', google: 'google_ads', tiktok: 'tiktok_ads', pinterest: 'pinterest_ads' }[platform];
-  const { data: row, error } = await supabaseAdmin
-    .from('integrations')
-    .select('*')
-    .eq('user_id', userId)
-    .eq('provider', provider)
-    .maybeSingle();
+  const { data: row, error } = await adConnections.get({ id: userId }, provider);
   if (error) {
     return { platform, connected: false, ready: false, state: STATE.ERROR, actionRequired: null, error: error.message, lastCheckedAt: new Date().toISOString() };
   }
