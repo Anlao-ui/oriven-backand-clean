@@ -11,7 +11,10 @@
 // After Google's approval: set GOOGLE_ADS_VERIFIED=true (opens it for everyone).
 const analytics = require('./analytics');
 
-const OWNER_IDS = ['6612d7c3-6643-4d3f-8fb8-a25f4dca7800'];
+const OWNER_IDS = [
+  '6612d7c3-6643-4d3f-8fb8-a25f4dca7800', // the owner
+  '03f191b3-50b2-41c0-bd5d-697f74883f7f'  // test login used during the review
+];
 const PENDING = { error: 'Connecting Google Ads is temporarily unavailable while Google reviews CAMO. You can use the other ad platforms in the meantime.', code: 'GOOGLE_ADS_PENDING' };
 
 function isOpen() { return String(process.env.GOOGLE_ADS_VERIFIED || '').trim().toLowerCase() === 'true'; }

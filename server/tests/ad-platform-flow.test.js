@@ -245,6 +245,7 @@ const row = (uid, prov) => H.connView(uid, prov);
     check('E.7 GOOGLE_ADS_VERIFIED=true opens it for everyone', r.status === 200 && !!r.body.url && (await H.call('GET', '/api/google/status', TB)).body.connect_available === true, r.body);
     process.env.GOOGLE_ADS_VERIFIED = '';
     check('E.8 the owner’s account may connect during the review', await access.mayConnect(null, { id: '6612d7c3-6643-4d3f-8fb8-a25f4dca7800' }));
+    check('E.8b the test login may connect too', await access.mayConnect(null, { id: '03f191b3-50b2-41c0-bd5d-697f74883f7f' }));
     check('E.9 no user → closed', !(await access.mayConnect(null, null)));
   }
   done();
