@@ -640,7 +640,7 @@ function _taskRules(h, phases) {
 ${planCatalog.promptList()}
 Never write a task the owner would do outside CAMO: no SEO, blog articles, customer interviews, cold calls, flyers, agencies, events or other tools. If something outside matters, leave it out.
 Each task: "title" (starts with a verb, specific to this business, under 90 characters), "why" (why it matters for this business's goal, under 160 characters), "what" (exactly what to do and finish in CAMO, under 200 characters), "action" (an id from the list).
-Order the tasks so the work builds up: set-up and research first, then audiences and strategy, creatives, building campaigns, launching, analysing results, optimising and new tests. Later phases continue from earlier ones (optimise and test what was launched) instead of starting over. Aim for ${h.target} meaningful tasks per phase, at most ${h.perPhase}; give fewer when fewer are genuinely useful. Never repeat a task in other words.`;
+Order the tasks so the work builds up: set-up and research first, then audiences and strategy, creatives, building campaigns, launching, analysing results, optimising and new tests. Later phases continue from earlier ones (optimise and test what was launched) instead of starting over. Aim for ${h.target} meaningful tasks per phase, at most ${h.perPhase}; give fewer when fewer are genuinely useful. Never repeat a task in other words. A connect_platform task connects exactly one platform and names it in its title: one task per platform, never two platforms in one task.`;
 }
 
 function planPrompt(analysis, assistantId, maxChannels, horizon, phases) {
@@ -773,7 +773,7 @@ function sanitizePlan(raw, maxChannels, horizon) {
 // ('auto'|'manual'), done, doneAt, legacy }.
 function planSteps(plan, startIso, done, facts) {
   const h = (plan && plan.horizon) || { period: null, label: '90 days', days: 90 };
-  const road = (plan && plan.roadmap) || [];
+  const road = planCatalog.expandRoadmap(plan && plan.roadmap);
   const start = Date.parse((plan && plan.startsAt) || startIso || (plan && plan.generated_at) || '') || Date.now();
   const span = (h.days * 86400000) / Math.max(1, road.length);
   const d = done || {};
@@ -787,13 +787,14 @@ function planSteps(plan, startIso, done, facts) {
       starts: new Date(start + span * i).toISOString(),
       ends: new Date(start + span * (i + 1) - 1).toISOString(),
       steps: list.map((a, j) => {
-        const id = 'p' + (i + 1) + '-a' + (j + 1);
+        const id = (a && a.id) || 'p' + (i + 1) + '-a' + (j + 1);
         const isTask = a && typeof a === 'object' && planCatalog.action(a.action);
         let step;
         if (isTask) {
           const cat = planCatalog.action(a.action), key = planCatalog.verifyKey(a.action);
           let isDone = false, at = null;
-          if (key) {
+          if (a.action === 'connect_platform') isDone = planCatalog.connected(a, f);
+          else if (key) {
             seenOfKey[key] = (seenOfKey[key] || 0) + 1;
             isDone = !!f && (f[key] || 0) >= seenOfKey[key];
           } else { at = d[id] || null; isDone = !!at; }
@@ -1140,7 +1141,7 @@ async function getPlan(userId, profile) {
     recovery: now.plan_status === 'none' && missingAnswers(now.answers).length > 0,
     generatedAt: ready ? now.plan_ready_at || null : null,
     sections: ready ? PLAN_SECTIONS.map(([id, title]) => ({ id, title })) : [],
-    plan: ready ? now.plan : null,
+    plan: ready ? Object.assign({}, now.plan, { roadmap: planCatalog.expandRoadmap(now.plan.roadmap) }) : null,
     // A new plan the owner asked for: being written / failed (the current plan stays meanwhile).
     regen: ready ? regenState(now) : null,
     previous: ready && now.analysis && now.analysis.previous_plan ? { replacedAt: now.analysis.previous_plan.replacedAt || null } : null,

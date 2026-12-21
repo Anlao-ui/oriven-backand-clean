@@ -3,6 +3,7 @@
 // verification key of services/planCatalog.js. Progress marks a verified
 // task done only from these (never because a page was opened):
 //   integration:            an ad account is connected (ever)
+//   integration:<provider>  ... on that platform (google_ads, meta_ads, …)
 //   research:<type>         finished Research reports of that type
 //   table:<table>           saved audiences / competitors / products
 //   assets:<match>          content saved since the plan began:
@@ -59,7 +60,9 @@ async function collect(db, userId, sinceIso) {
     _rows(db.from('business_audiences').select('id').eq('user_id', userId)),
     _rows(db.from('business_competitors').select('id').eq('user_id', userId)),
   ]);
-  if (integrations.some((r) => AD_PROVIDERS.includes(r.provider))) add('integration:');
+  const platforms = AD_PROVIDERS.filter((p) => integrations.some((r) => r.provider === p));
+  if (platforms.length) add('integration:');
+  platforms.forEach((p) => add('integration:' + p));
   assets.forEach((a) => {
     if (a.archived) return;
     if (a.kind === 'research') {

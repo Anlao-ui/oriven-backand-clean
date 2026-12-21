@@ -9,7 +9,8 @@
 //   button  the button text
 //   verify  how completion is known:
 //             null                  the user confirms it (can't be seen)
-//             { kind: 'integration' }          an ad account connected
+//             { kind: 'integration' }          an ad account connected (the platform the
+//                                              task names: expandRoadmap)
 //             { kind: 'research', type }       a finished Research report
 //             { kind: 'table', table }         a saved row (audience, …)
 //             { kind: 'assets', match }        content saved in My Content
@@ -95,6 +96,58 @@ function verifyKey(id) {
   const v = a.verify;
   return v.kind + ':' + (v.type || v.table || v.match || v.status || '');
 }
+// ── "Connect an ad platform" tasks ──
+// One task per platform, each done by its own platform's connection.
+const PLATFORMS = [
+  ['google_ads', 'Google Ads', /\bgoogle\b|\byoutube\b/i],
+  ['meta_ads', 'Meta', /\bmeta\b|\bfacebook\b|\binstagram\b/i],
+  ['tiktok_ads', 'TikTok', /\btik\s?tok\b/i],
+  ['pinterest_ads', 'Pinterest', /\bpinterest\b/i],
+  ['snapchat_ads', 'Snapchat', /\bsnap(?:chat)?\b/i],
+];
+function _named(text) { return PLATFORMS.filter((p) => p[2].test(String(text || ''))); }
+
+// Pure: a plan's roadmap as it is shown. Every task gets its stable id
+// ("p<phase>-a<position in the stored plan>", so ticks stay valid); a connect
+// task naming several platforms becomes one task per platform (also in plans
+// written before this rule), and a platform is asked for once per plan.
+// A task that names none, or a choice ("Google or Meta"), stays one task.
+//   providers: the connections that complete it (any of them); null = any platform.
+function expandRoadmap(roadmap) {
+  const asked = new Set();
+  return (roadmap || []).map((p, i) => {
+    if (!Array.isArray(p.tasks)) return p;
+    const tasks = [];
+    p.tasks.forEach((t, j) => {
+      const id = 'p' + (i + 1) + '-a' + (j + 1);
+      if (!t || typeof t !== 'object' || t.action !== 'connect_platform') { tasks.push(t && typeof t === 'object' ? Object.assign({}, t, { id }) : t); return; }
+      const inTitle = _named(t.title);
+      const text = inTitle.length ? t.title : t.what;
+      const named = inTitle.length ? inTitle : _named(t.what);
+      if (!named.length || (named.length > 1 && /\bor\b/i.test(text))) {
+        tasks.push(Object.assign({}, t, { id, providers: named.length ? named.map((n) => n[0]) : null }));
+        return;
+      }
+      const fresh = named.filter((n) => !asked.has(n[0]));
+      fresh.forEach((n) => {
+        asked.add(n[0]);
+        if (named.length === 1) { tasks.push(Object.assign({}, t, { id, providers: [n[0]] })); return; }
+        tasks.push(Object.assign({}, t, {
+          id: id + '-' + n[0], providers: [n[0]],
+          title: 'Connect ' + n[1],
+          what: 'Open Ad Platforms and connect the ' + n[1] + ' ad account you want to use.',
+        }));
+      });
+    });
+    return Object.assign({}, p, { tasks });
+  });
+}
+// Is a connect task done? facts: services/progressFacts.js.
+function connected(task, facts) {
+  const f = facts || {};
+  return task.providers ? task.providers.some((x) => f['integration:' + x] > 0) : f['integration:'] > 0;
+}
+
 // For the prompt: one line per action.
 function promptList() {
   return Object.keys(ACTIONS).map((id) => `${id} — ${ACTIONS[id].label} (${PAGES[ACTIONS[id].page].label})`).join('\n');
@@ -108,4 +161,4 @@ function clientCatalog() {
   return out;
 }
 
-module.exports = { ACTIONS, STAGES, action, verifyKey, promptList, clientCatalog };
+module.exports = { ACTIONS, STAGES, action, verifyKey, expandRoadmap, connected, promptList, clientCatalog };
