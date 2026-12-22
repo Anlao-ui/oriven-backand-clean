@@ -448,6 +448,9 @@ async function saveConnection({ userId, workspaceId, provider, externalUserId, e
     for (const c of own) if (await overlaps(c)) { conn = c; break; }
   }
   const ext = STRICT_LOGIN[provider] && externalUserId ? String(externalUserId) : (conn ? conn.external_user_id : _acctKey(provider, list));
+  // The same login again (e.g. reconnected after Disconnect, still without
+  // accounts): reuse its row instead of a second one with the same key.
+  if (!conn) conn = own.find((c) => c.external_user_id === ext) || null;
   const fields = {
     external_user_id: ext, external_user_name: externalUserName || (conn && conn.external_user_name) || null,
     access_token: tokens.access_token || null, refresh_token: tokens.refresh_token || null, token_expiry: tokens.token_expiry || null,

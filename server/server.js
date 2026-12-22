@@ -9319,7 +9319,7 @@ app.get('/auth/tiktok/callback', async (req, res) => {
   }
 
   // Step 2: Fetch advertiser details (names, currencies, timezones)
-  let adAccounts = [];
+  let adAccounts = [], discoveryError = null;
   try {
     adAccounts = await _fetchTikTokAdvertisers(accessToken);
     console.log('[TikTok Callback Step 3] Fetched advertisers:', adAccounts.length, '| ids from token:', advertiserIds.join(','));
@@ -9331,6 +9331,7 @@ app.get('/auth/tiktok/callback', async (req, res) => {
     }
   } catch (err) {
     console.warn('[TikTok OAuth] Could not fetch advertiser details:', err.message);
+    discoveryError = err.message || 'Could not read your TikTok advertiser accounts';
     // Fall back to ID-only entries
     adAccounts = advertiserIds.map(function(id) {
       return { account_id: String(id), account_name: 'Advertiser ' + id, currency: '', timezone: '' };
@@ -9347,7 +9348,7 @@ app.get('/auth/tiktok/callback', async (req, res) => {
   const dbError = await _saveOAuthConnection('tiktok_ads', stateData, {
     externalUserName: displayName,
     tokens: { access_token: accessToken, refresh_token: refreshToken, token_expiry: tokenExpiry },
-    accounts: adAccounts,
+    accounts: adAccounts, discoveryError,
   });
   if (dbError) {
     console.error('[TikTok Callback Step 4] saving the connection FAILED:', dbError.message);

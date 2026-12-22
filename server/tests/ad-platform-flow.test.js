@@ -241,6 +241,14 @@ const row = (uid, prov) => H.connView(uid, prov);
     check('D2.4 so does the overview of all platforms', r.body.platforms.google.connected === true && r.body.platforms.meta.connected === false, r.body);
     r = await H.call('GET', '/api/setup/google/status', TB);
     check('D2.5 another user still sees nothing', r.body.connected === false, r.body);
+    // A login without accounts, disconnected and connected again (TikTok has no login id).
+    const t1 = { access_token: 'tt1', refresh_token: 'tr1', token_expiry: new Date(Date.now() + 3600e3).toISOString() };
+    const first = await AC.saveConnection({ userId: C.id, workspaceId: null, provider: 'tiktok_ads', tokens: t1, accounts: [] });
+    await AC.disconnect(C, first.connection.id);
+    let again = null, err = null;
+    try { again = await AC.saveConnection({ userId: C.id, workspaceId: null, provider: 'tiktok_ads', tokens: Object.assign({}, t1, { access_token: 'tt2' }), accounts: [] }); } catch (e) { err = e; }
+    const ttRows = H.rows('ad_connections').filter((x) => x.user_id === C.id && x.provider === 'tiktok_ads');
+    check('D2.7 reconnecting a login without accounts saves (no duplicate-key error): same row, active again, new token', !err && again && ttRows.length === 1 && ttRows[0].status === 'active' && ttRows[0].access_token === 'tt2', { err: err && err.message, n: ttRows.length });
     check('D2.6 no tokens in the answer', !/"gc"|"gr"|access_token/.test(JSON.stringify((await H.call('GET', '/api/setup/google/status', TC)).body)));
   }
 
