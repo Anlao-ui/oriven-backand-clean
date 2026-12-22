@@ -11737,9 +11737,6 @@ app.get('/auth/pinterest/callback', async (req, res) => {
     console.error('[Pinterest OAuth] DB upsert error:', dbError.message);
     return res.redirect(frontendBase + '/app?pinterest_error=db');
   }
-  if (!('pinterest_ads_accounts' in _integrationRow)) {
-    console.warn('[Pinterest OAuth] Connected without persisting ad accounts â€” run the REQUIRED MIGRATION (see header comment) then reconnect.');
-  }
 
   console.log('[Pinterest OAuth] âœ… Connected | user:', userId, '| accounts:', pinAccounts.length);
   onboarding.recordEvent({ name: 'advertising_account_connection_completed', userId: userId, props: { channel: 'pinterest' } });
