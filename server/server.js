@@ -8842,15 +8842,16 @@ async function _fetchTikTokIdentities(accessToken, advertiserId) {
 }
 
 // ── Helper: fetch advertiser list from TikTok ────────────────────────────
+// API v1.3 takes the token in the Access-Token header (a query parameter is
+// ignored: TikTok then answers "The access_token is empty").
 async function _fetchTikTokAdvertisers(accessToken) {
   const url = TIKTOK_API + '/oauth2/advertiser/get/?' + new URLSearchParams({
-    access_token: accessToken,
     app_id:       TIKTOK_APP_ID,
     secret:       TIKTOK_APP_SECRET
   }).toString();
   let res, data;
   try {
-    res  = await fetch(url, { headers: { Accept: 'application/json' } });
+    res  = await fetch(url, { headers: { 'Access-Token': accessToken, Accept: 'application/json' } });
     data = await res.json();
   } catch (netErr) {
     const e = new Error('TikTok API network error: ' + netErr.message);
