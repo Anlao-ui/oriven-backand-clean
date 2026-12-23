@@ -132,7 +132,7 @@ H.net.handler = async (u, opts) => {
   check('C8 the new plan is saved: new summary, version 2, the request recorded, starts today', np.summary === 'Your new plan focuses on gift boxes on Meta, as you asked.' && np.version === 2 && /gift boxes/.test(np.request) && Math.abs(Date.parse(np.startsAt) - Date.now()) < 60e3 && r.body.regen === null, { v: np.version, s: np.summary, regen: r.body.regen });
   check('C9 only in-app tasks (catalogue actions) in every phase', (np.roadmap || []).length === 6 && np.roadmap.every((p) => p.tasks.length >= 2 && p.tasks.every((t) => require(path.join(H.SERVER_DIR, 'services', 'planCatalog')).action(t.action))));
   check('C10 the replaced plan is kept', sess(UID).analysis.previous_plan && sess(UID).analysis.previous_plan.plan.summary === old.summary && r.body.previous && r.body.previous.replacedAt);
-  check('C11 the plan still speaks as Scout (the account’s assistant)', np.assistant === 'scout' && /You are Scout/.test(first.sys));
+  check('C11 the plan speaks as CAMO', np.assistant === 'camo' && /You are CAMO/.test(first.sys));
   r = await H.call('GET', '/api/onboarding/progress', TOK);
   const manualDone = r.body.phases.reduce((n, p) => n + p.steps.filter((x) => x.verify === 'manual' && x.done).length, 0);
   const audDone = r.body.phases.reduce((n, p) => n + p.steps.filter((x) => x.action === 'build_audience' && x.done).length, 0);

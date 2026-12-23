@@ -208,7 +208,7 @@ const ANSWERS = {
   r = await call('PUT', '/api/onboarding/session', A, { assistant: 'gandalf' });
   check('4.1 unknown assistant → 400', r.status === 400 && r.body.code === 'INVALID_ASSISTANT');
   r = await call('PUT', '/api/onboarding/session', A, { assistant: 'metric', step: 'assistant' });
-  check('4.2 choice persisted on the session and mirrored to the account preferences', r.status === 200 && sess('obA').assistant === 'metric' && prof('obA').preferences.assistant === 'metric');
+  check('4.2 an older page that still sends a choice: stored as CAMO, nothing written to the account preferences', r.status === 200 && sess('obA').assistant === 'camo' && r.body.session.assistant === 'camo' && !('assistant' in (prof('obA').preferences || {})));
 
   // ── 5. Plan generation (after payment, for the purchased period) ──
   log('\n5. Plan generation');
@@ -228,7 +228,7 @@ const ANSWERS = {
   check('5.3 plan ready after one call on the cheap model', sess('obA').plan_status === 'ready' && planCall.model === 'claude-haiku-4-5' && AI.calls.length === callsBefore + 1);
   check('5.3b the plan covers the purchased period: "the next 1 month", four weekly phases, stored with the plan', /covering the next 1 month/.test(planCall.system) && /exactly 4 phases/.test(planCall.system) && sess('obA').plan.roadmap.map((p) => p.phase).join('|') === 'Week 1|Week 2|Week 3|Week 4' && sess('obA').plan.horizon.period === 'monthly' && planCall.max_tokens === flow.HORIZONS.monthly.maxTokens);
   check('5.3c onboarding stays completed while and after generating (status not reset)', sess('obA').status === 'completed');
-  check('5.4 the prompt carries the chosen assistant’s persona and the source labels', /You are Metric/.test(planCall.system) && /Precise, direct and evidence-oriented/.test(planCall.system) && /"source":"user"/.test(planCall.user) && /"source":"derived"/.test(planCall.user));
+  check('5.4 the prompt speaks as CAMO and carries the source labels', /You are CAMO, the AI assistant in CAMO/.test(planCall.system) && /Clear, practical and honest/.test(planCall.system) && !/You are Metric/.test(planCall.system) && /"source":"user"/.test(planCall.user) && /"source":"derived"/.test(planCall.user));
   check('5.4b the strategy is generated from this account’s actual answers', ['Bloom & Wick', 'Hand-poured soy candles and candle workshops', 'Gift shoppers and interior lovers aged 25–45', 'Poured by hand in our own studio', '50 online orders a month', '€250–€500 a month'].every((t) => planCall.user.includes(t)), planCall.user.slice(0, 400));
   {
     const fsx = require('fs');
@@ -330,7 +330,7 @@ const ANSWERS = {
   await call('PUT', '/api/onboarding/session', U, { answers: ANSWERS, assistant: 'metric', step: 'paywall' });
   const u0 = AI.calls.length;
   r = await call('GET', '/api/onboarding/plan', U);
-  check('6.1 without payment: locked, only name/assistant/status, no plan content, nothing generated', r.status === 200 && r.body.locked === true && r.body.businessName === 'Bloom & Wick' && r.body.assistant === 'metric' && !r.body.plan && r.body.status === 'none' && AI.calls.length === u0, r.body);
+  check('6.1 without payment: locked, only name/assistant/status, no plan content, nothing generated', r.status === 200 && r.body.locked === true && r.body.businessName === 'Bloom & Wick' && r.body.assistant === 'camo' && !r.body.plan && r.body.status === 'none' && AI.calls.length === u0, r.body);
   r = await call('GET', '/api/onboarding/session', U);
   check('6.2 the session response never contains a plan', !PLAN_WORDS.test(JSON.stringify(r.body)) && r.body.session.plan.status === 'none');
   r = await call('GET', '/api/onboarding/state', A);
@@ -425,7 +425,7 @@ const ANSWERS = {
   const X = user('obX', { preferences: { theme: 'dark', accent: 'blue' } });
   H.rows('business_profile').push({ user_id: 'obX', company_name: 'Existing Co BV', website: 'https://existing.example', industry: null, description: '' });
   await call('PUT', '/api/onboarding/session', X, { answers: ANSWERS, assistant: 'flux' });
-  check('6c.1 choosing an assistant keeps the other preferences', JSON.stringify(prof('obX').preferences) === JSON.stringify({ theme: 'dark', accent: 'blue', assistant: 'flux' }), prof('obX').preferences);
+  check('6c.1 the onboarding leaves the account preferences as they were', JSON.stringify(prof('obX').preferences) === JSON.stringify({ theme: 'dark', accent: 'blue' }), prof('obX').preferences);
   pay('obX', 'quarterly');
   await call('GET', '/api/onboarding/plan', X);
   for (let i = 0; i < 300 && sess('obX').plan_status !== 'ready'; i++) await sleep(50);
@@ -444,9 +444,9 @@ const ANSWERS = {
   user('obChatP', { subscription_status: 'paid', access_expires_at: FUTURE, credits_balance: 1000, preferences: { assistant: 'momentum' } });
   user('obChatN', { subscription_status: 'paid', access_expires_at: FUTURE, credits_balance: 1000, preferences: { theme: 'dark' } });
   const cp = await chatSys('tok_obChatP');
-  check('6d.1 a chosen assistant: CAMO Chat answers as that assistant', cp.status === 200 && /^You are Momentum, the user's personal assistant inside CAMO\./.test(cp.system) && /YOUR IDENTITY: You are Momentum/.test(cp.system) && /Specialisation: Growth & Execution\. Tone: Practical, motivating and to the point\./.test(cp.system), { status: cp.status, head: cp.system.slice(0, 120) });
+  check('6d.1 an account that chose Momentum before: the chat answers as CAMO', cp.status === 200 && /^You are CAMO, the user's AI assistant inside CAMO\./.test(cp.system) && /YOUR IDENTITY: You are CAMO/.test(cp.system) && !/Momentum/.test(cp.system), { status: cp.status, head: cp.system.slice(0, 120) });
   const cn = await chatSys('tok_obChatN', { assistant: 'nova', persona: 'nova' });
-  check('6d.2 no chosen assistant (existing accounts): the default assistant (Vector) answers, and another can’t be injected from the request', cn.status === 200 && /YOUR IDENTITY: You are Vector/.test(cn.system) && !/Nova/.test(cn.system), { status: cn.status });
+  check('6d.2 no choice: CAMO answers too, and another can’t be injected from the request', cn.status === 200 && /YOUR IDENTITY: You are CAMO/.test(cn.system) && !/Nova/.test(cn.system), { status: cn.status });
   check('6d.3 chat is still charged as before (onboarding changed nothing about it)', prof('obChatP').credits_balance < 1000 && prof('obChatN').credits_balance < 1000);
 
   // ── 6b. Abuse safeguards ──────────────────────────────────────

@@ -155,7 +155,7 @@ const GENERIC = /first name, email and password are required/i;
   log('\nE. Existing accounts untouched');
   check('the existing account’s profile is byte-for-byte unchanged (credits, plan, assistant)', JSON.stringify(prof(OLD)) === oldSnapshot);
   r = await H.call('GET', '/api/agent', 'tok_old');
-  check('…its token still works and its chosen assistant is still Scout', r.status === 200 && r.body.agent.id === 'scout');
+  check('…its token still works and its assistant is CAMO', r.status === 200 && r.body.agent.id === 'camo');
   check('…its onboarding answers are unchanged', H.rows('onboarding_sessions').find((s) => s.user_id === OLD).answers.business.name === 'Eva Studio');
   r = await signup({ firstName: 'Eva', email: 'EXISTING@example.com', password: 'secret123' });
   check('…registering with its address (other case) is refused, the account intact', r.status === 409 && JSON.stringify(prof(OLD)) === oldSnapshot);

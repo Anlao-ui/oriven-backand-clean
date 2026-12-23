@@ -2,7 +2,7 @@
 //
 // The new-account flow (frontend js/onboardingFlow.js): a short questionnaire,
 // an optional reading of the business's own website, the choice of one of the
-// six CAMO assistants, and one personalized marketing plan generated
+// CAMO assistant, and one personalized marketing plan generated
 // BEFORE the paywall and shown only AFTER a confirmed payment.
 //
 // Storage: onboarding_sessions (docs/migrations/2026-10-onboarding-sessions.sql),
@@ -79,13 +79,12 @@ const STEPS = ['welcome',
   'budget', 'budget-capacity', 'quote2',
   'preview', 'assistant', 'analyzing', 'ready', 'paywall', 'done'];
 
-// The six assistants, exactly as introduced on the public site (index.html
-// #agents). The persona is used for the plan's voice and, once chosen, for
-// Oriven Chat (server.js /api/ai/chat).
-// One definition for the whole backend: services/agents.js (name, role,
-// tone and working approach, taken from the landing page).
+// The assistant: CAMO, the same for every account (services/agents.js). Its
+// persona gives the plan its voice. No choice is asked any more; an old
+// stored id (one of the six assistants of before) is read as CAMO.
 const _agents = require('./agents');
 const ASSISTANTS = Object.fromEntries(_agents.ORDER.map((id) => [id, { name: _agents.AGENTS[id].name, role: _agents.AGENTS[id].role, tone: _agents.AGENTS[id].tone, voice: _agents.AGENTS[id].voice }]));
+const ONE = _agents.DEFAULT_AGENT;;
 
 // ── Answer schema ─────────────────────────────────────────────────
 // Every field the questionnaire can store. Unknown keys are dropped; text is
@@ -214,7 +213,7 @@ function publicView(row) {
     status: row.status,
     step: row.step,
     answers: row.answers || {},
-    assistant: row.assistant || null,
+    assistant: ONE,
     website: wa ? { status: wa.status, url: wa.url || null, domain: wa.domain || null, title: wa.title || null, message: wa.message || null, suggestions: wa.suggestions || null } : null,
     websiteReadsLeft: Math.max(0, MAX_WEBSITE_READS - (row.website_attempts || 0)),
     plan: { status: row.plan_status, attemptsLeft: _attemptsLeft(row), retryAt: _retryAt(row), error: row.plan_status === 'failed' ? (row.plan_error || 'generation_failed') : null },
@@ -250,7 +249,7 @@ async function ensureSession(userId) {
   if (existing) return existing;
   // Defaults written explicitly (same as the table's), so the conditional
   // updates below never compare against a missing value.
-  const { error } = await _db.from(TABLE).insert({ user_id: userId, status: 'in_progress', step: 'welcome', answers: {}, plan_status: 'none', plan_attempts: 0, website_attempts: 0 });
+  const { error } = await _db.from(TABLE).insert({ user_id: userId, status: 'in_progress', step: 'welcome', answers: {}, assistant: ONE, plan_status: 'none', plan_attempts: 0, website_attempts: 0 });
   if (error && error.code !== '23505') throw error; // 23505: created by a parallel request
   return getRow(userId);
 }
@@ -271,13 +270,10 @@ async function saveProgress(userId, body) {
     throw new FlowError(409, 'ANSWERS_LOCKED', 'Your strategy has already been prepared from these answers.');
   }
   if (b.answers !== undefined) patch.answers = mergeAnswers(row.answers, b.answers);
+  // An older page may still send a choice: accepted as CAMO (the only one).
   if (b.assistant !== undefined) {
-    if (!ASSISTANTS[b.assistant]) throw new FlowError(400, 'INVALID_ASSISTANT', 'Choose one of the six assistants.');
-    // The assistant is chosen once (services/agents.js chooseAgent): the
-    // onboarding can make the first choice, never replace it.
-    const cur = await _agents.resolveAgent(_db, userId);
-    if (cur.assigned && cur.id !== b.assistant) throw new FlowError(409, 'ASSISTANT_ALREADY_CHOSEN', ASSISTANTS[cur.id].name + ' is already your personal assistant.');
-    patch.assistant = b.assistant;
+    if (!_agents.isAgentId(b.assistant)) throw new FlowError(400, 'INVALID_ASSISTANT', 'Unknown assistant.');
+    patch.assistant = ONE;
   }
   const { error } = await _db.from(TABLE).update(patch).eq('user_id', userId);
   if (error) throw error;
@@ -288,15 +284,6 @@ async function saveProgress(userId, body) {
     const hadAny = Object.keys(row.answers || {}).some((k) => row.answers[k] && Object.keys(row.answers[k]).length);
     if (!hadAny) _event('business_profile_started', userId);
     if (missingAnswers(row.answers || {}).length && !missingAnswers(patch.answers).length) _event('business_profile_completed', userId);
-  }
-  // The chosen assistant is the account's personal assistant from now on —
-  // stored on the profile right away, paid or not (services/agents.js reads
-  // it there first). A failed write is retried on the next read
-  // (agents.resolveAgent copies it from this session).
-  if (patch.assistant) {
-    if (row.assistant !== patch.assistant) _event('agent_selection_completed', userId, { source: 'onboarding' });
-    try { await _agents.assignAgent(_db, userId, patch.assistant); }
-    catch (err) { console.warn('[OnboardingFlow] assistant not stored on the profile yet:', err.code || err.message); }
   }
   return getRow(userId);
 }
@@ -463,17 +450,11 @@ function sanitizePreview(raw, maxCh) {
   return out;
 }
 
-// Which of the six assistants fits these answers best — rules on the owner's
-// own answers (no AI), with the answer that decided it. The owner chooses.
-function recommendAgent(answers) {
-  const a = answers || {}, M = a.marketing || {}, G = a.goals || {};
-  const byChallenge = { ad_costs: 'metric', time: 'flux', what_to_post: 'nova', inconsistent: 'nova', visibility: 'nova', no_strategy: 'vector', leads: 'momentum', sales: 'momentum' };
-  const byGoal = { awareness: 'nova', presence: 'nova', launch: 'scout', retention: 'metric', leads: 'momentum', sales: 'momentum', traffic: 'momentum' };
-  if (byChallenge[M.challenge]) return { id: byChallenge[M.challenge], basis: 'challenge', answer: LABELS.challenge[M.challenge] || null };
-  if (byGoal[G.primary]) return { id: byGoal[G.primary], basis: 'goal', answer: LABELS.goal[G.primary] || null };
-  return { id: 'vector', basis: 'default', answer: null };
+// The assistant for these answers: always CAMO (kept for older pages that
+// show a recommendation).
+function recommendAgent() {
+  return { id: ONE, basis: 'single', answer: null };
 }
-
 function _previewView(row) {
   const an = (row && row.analysis) || {};
   const pv = an.preview || null;
@@ -589,7 +570,7 @@ function buildAnalysis(row) {
       constraints: { value: constraints, source: 'derived' },
       max_active_channels: { value: maxChannels, source: 'derived' },
     },
-    selected_assistant: row.assistant ? { id: row.assistant, name: ASSISTANTS[row.assistant].name, role: ASSISTANTS[row.assistant].role, source: 'user' } : null,
+    selected_assistant: { id: ONE, name: ASSISTANTS[ONE].name, role: ASSISTANTS[ONE].role, source: 'camo' },
   };
 }
 
@@ -644,10 +625,10 @@ Order the tasks so the work builds up: set-up and research first, then audiences
 }
 
 function planPrompt(analysis, assistantId, maxChannels, horizon, phases) {
-  const p = ASSISTANTS[assistantId] || ASSISTANTS.vector;
+  const p = ASSISTANTS[ONE];
   const h = horizon || HORIZONS.monthly;
   const ph = phases || h.phases;
-  const system = `You are ${p.name}, CAMO's ${p.role} assistant. Tone: ${p.tone} You ${p.voice}.
+  const system = `You are CAMO, the AI assistant in CAMO. Tone: ${p.tone} You ${p.voice}.
 Write a personalized paid-advertising strategy and action plan covering the next ${h.label} for the business described in the INPUT: that is how long the owner has CAMO. CAMO is where they research, build audiences, create ads, launch and analyse campaigns on Meta, Google, TikTok, Pinterest and Snapchat. Write in ${p.name}'s tone, addressing the owner as "you".
 
 Rules:
@@ -681,9 +662,9 @@ Limits: up to 3 segments, 3 proof points, 4 objectives, ${maxChannels || 3} chan
 // The next chunk of a long roadmap: same rules, building on the strategy and
 // on the tasks of the earlier phases (titles only).
 function roadmapPrompt(analysis, assistantId, horizon, phases, strategy, earlier) {
-  const p = ASSISTANTS[assistantId] || ASSISTANTS.vector;
+  const p = ASSISTANTS[ONE];
   const h = horizon || HORIZONS.monthly;
-  const system = `You are ${p.name}, CAMO's ${p.role} assistant. Tone: ${p.tone} You ${p.voice}.
+  const system = `You are CAMO, the AI assistant in CAMO. Tone: ${p.tone} You ${p.voice}.
 You are continuing the ${h.label} paid-advertising action plan for the business in the INPUT. The strategy is in STRATEGY; the tasks of the earlier phases are in EARLIER (continue from them: analyse, optimise and test what was launched; never repeat them). Same rules as before: use only the INPUT, never invent facts, respect budget_and_capacity, specific to this business, plain text inside JSON strings.
 Reply with JSON only, exactly this shape:
 {"roadmap":[${_roadmapShape(phases)}]}
@@ -900,7 +881,7 @@ async function _composePlan(analysis, assistantId, horizon) {
       });
     }
     const plan = sanitizePlan(raw, maxCh, horizon);
-    plan.assistant = assistantId;
+    plan.assistant = ONE;
     plan.generated_at = new Date().toISOString();
     plan.meta = { model: (head.data && head.data.model) || null, finish_reason: head.finish, output_tokens: outTokens || null, calls: chunks.length };
     return plan;
@@ -947,7 +928,6 @@ async function startPlan(userId, opts) {
   if (row.plan_status === 'ready') return { status: 'ready' };
   const missing = missingAnswers(row.answers);
   if (missing.length) throw new FlowError(400, 'ANSWERS_INCOMPLETE', 'A few answers are still missing.', missing);
-  if (!row.assistant) throw new FlowError(400, 'ASSISTANT_REQUIRED', 'Choose an assistant first.');
   const stale = row.plan_status === 'generating' && row.plan_started_at && Date.now() - Date.parse(row.plan_started_at) > STALE_GENERATION_MS;
   if (row.plan_status === 'generating' && !stale) return { status: 'generating' };
   if (!_attemptsLeft(row)) {
@@ -1098,7 +1078,7 @@ async function _unlock(userId, row) {
 // made (plan_status "none"). A failed attempt is retried only on request
 // (POST /api/onboarding/plan), so reading the plan never spends a call.
 async function _autoStart(userId, row, planId) {
-  if (row.plan_status !== 'none' || !planId || missingAnswers(row.answers).length || !row.assistant) return false;
+  if (row.plan_status !== 'none' || !planId || missingAnswers(row.answers).length) return false;
   try { await startPlan(userId, { planId }); return true; }
   catch (err) { console.warn('[OnboardingFlow] plan not started after payment:', err.code || err.message); return false; }
 }
@@ -1116,7 +1096,7 @@ async function getPlan(userId, profile) {
     status: row.plan_status,
     onboarding: true,
     businessName: ((row.answers || {}).business || {}).name || null,
-    assistant: row.assistant || null,
+    assistant: ONE,
   };
   if (!pricing.hasAccess(profile)) return Object.assign(meta, { locked: true });
   await _unlock(userId, row);
@@ -1265,8 +1245,7 @@ async function recoveryState(userId, ctx) {
   const missing = missingAnswers(pre.answers);
   const known = REQUIRED.map(([s, k]) => s + '.' + k).filter((p) => !missing.includes(p))
     .map((p) => { const [s, k] = p.split('.'); return Object.assign(fieldSpec(p), { value: pre.answers[s][k], display: _display(p, pre.answers[s][k]), source: pre.sources[p] || 'onboarding' }); });
-  // The account's saved assistant (profile) first; the onboarding's copy only for older accounts without one.
-  const assistant = (c.prefs && ASSISTANTS[c.prefs.assistant] ? c.prefs.assistant : null) || (row && ASSISTANTS[row.assistant] ? row.assistant : null);
+  const assistant = ONE;
   return {
     available: !!h, reason: h ? 'ok' : 'period_unknown',
     period: h ? h.period : null, horizon: h ? { period: h.period, label: h.label, days: h.days } : null,
@@ -1294,9 +1273,7 @@ async function recover(userId, ctx, body) {
   const answers = mergeAnswers(pre.answers, b.answers);
   const missing = missingAnswers(answers);
   if (missing.length) throw new FlowError(400, 'ANSWERS_INCOMPLETE', 'A few answers are still missing.', missing);
-  // A saved assistant stays (chosen once); the form's choice only counts for an account without one.
-  const assistant = st.assistant || (ASSISTANTS[b.assistant] ? b.assistant : null);
-  if (!assistant) throw new FlowError(400, 'ASSISTANT_REQUIRED', 'Choose an assistant first.');
+  const assistant = ONE;
   const now = new Date().toISOString();
   // A completed, unlocked session (the customer already has access); no
   // purchase reference — nothing was bought here.
@@ -1307,11 +1284,6 @@ async function recover(userId, ctx, body) {
   } else {
     const { error } = await _db.from(TABLE).insert(Object.assign({ user_id: userId, plan_status: 'none', plan_attempts: 0, website_attempts: 0 }, fields));
     if (error && error.code !== '23505') throw error; // 23505: a parallel request created it
-  }
-  // An assistant chosen in this form is the account's assistant (profile = source of truth).
-  if (!st.assistant && ASSISTANTS[b.assistant]) {
-    try { await _agents.assignAgent(_db, userId, b.assistant); }
-    catch (err) { console.warn('[OnboardingFlow] assistant not stored on the profile yet:', err.code || err.message); }
   }
   await startPlan(userId, { planId: st.period });
   return st.period;

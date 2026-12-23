@@ -30,7 +30,7 @@ H.net.handler = async (url, opts) => {
   const sys = (msgs[0] && msgs[0].content) || '';
   // The ad editor (plans without the full assistant) or the assistant (with
   // it): both offer this tool while an ad is open.
-  const isEditor = /ad editor inside CAMO Create|personal assistant inside CAMO|You are CAMO, CAMO/.test(typeof sys === 'string' ? sys : JSON.stringify(sys));
+  const isEditor = /ad editor inside CAMO Create|AI assistant inside CAMO|You are CAMO, CAMO/.test(typeof sys === 'string' ? sys : JSON.stringify(sys));
   if (isEditor) AI.chats++;
   const content = isEditor && AI.queue.length ? AI.queue.shift() : 'Okay.';
   return jres(200, { model: 'claude-haiku-4-5', choices: [{ message: { content }, finish_reason: 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 5 } });

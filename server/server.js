@@ -40,7 +40,7 @@ const toolRouter = require('./services/toolRouter');
 require('./tools/campaignTools'); // registers Tool Router entries as a side effect
 require('./tools/businessTools'); // V7 Phase 1 — registers remember_business_fact
 require('./tools/agentTools'); // Personal assistant — research, campaigns list, automations, credits, open_page
-const agents = require('./services/agents'); // the six assistants + each user's own (resolveAgent)
+const agents = require('./services/agents'); // CAMO, the one assistant (resolveAgent)
 const chatViews = require('./services/chatViews'); // which page the user has open (context.view), validated for the chat prompt
 require('./tools/adEditTools'); // Ad Editing Workspace — registers edit_ad_copy, update_campaign_budget, update_audience, generate_new_creative, convert_platform, select_concept_variant
 const creditManager = require('./services/creditManager');
@@ -7551,11 +7551,7 @@ app.post('/api/ai/chat', requireSubIfAuthed, paidActions.laneGuard('chat'), asyn
   const allowedTools = adEditOnly ? AD_EDIT_TOOL_NAMES : null;
   const toolsSection = `\n\nTOOLS AVAILABLE — call one when the user is clearly asking for an action to be taken (not when they're just asking a question or making conversation):\n${toolRouter.getCatalogPrompt(allowedTools)}\n\nTo use a tool, reply with ONLY a JSON object on its own, nothing else: {"tool": "<tool_name>", "params": {...}}. No markdown fences, no extra text before or after. If a required param is missing or ambiguous, don't guess — ask the user a short clarifying question in plain text instead of calling the tool. For anything that isn't an action request, just reply normally in plain conversational text. Tool names like "create_campaign_package" are internal — never write them out in a conversational reply; describe the action in plain English instead (e.g. "generate a campaign package", not "use create_campaign_package").`;
 
-  // The user's personal assistant (services/agents.js), resolved on the server
-  // from the account's stored choice — never from the request. Accounts that
-  // never chose get the default assistant (the same one the app shows them).
-  // A lookup that fails answers as the neutral "Oriven", never as a different
-  // personal assistant than the one the account chose.
+  // The assistant: CAMO for every account (services/agents.js).
   let agentInfo = null;
   if (chatEntitled && req.user) {
     try { agentInfo = await agents.resolveAgent(supabaseAdmin, req.user.id); }
@@ -7564,7 +7560,7 @@ app.post('/api/ai/chat', requireSubIfAuthed, paidActions.laneGuard('chat'), asyn
   const agentDef = agentInfo ? agents.AGENTS[agentInfo.id] : null;
   const assistantName = agentDef ? agentDef.name : 'CAMO';
 
-  const systemPrompt = `${agentDef ? `You are ${agentDef.name}, the user's personal assistant inside CAMO.` : "You are CAMO, CAMO's AI marketing co-pilot."} CAMO is organized as six steps — 01 Control Center (the start page: the user's business context — business, brand, audiences, competitors, connected accounts and knowledge — plus an overview of their advertising, what needs attention, and Planning: dated advertising plans, a monthly budget plan, briefs and naming/UTM templates), 02 Research (investigate a market, competitors, audiences and opportunities; results become a Market Map with sources, and chosen findings can go into Create), 03 Create (turn a brief into platform-ready ad creative and campaign structure; drafts go to Launch), 04 Launch (review drafts by platform with their readiness — ready, ready with warnings or blocked — and publish when the user chooses), 05 Campaigns (follow live campaign performance by platform, campaign and date range: spend, delivery, traffic and conversion metrics, with spend over time where the platform provides it), and 06 Automations (rules and schedules on Google, Meta, TikTok, Pinterest and Snapchat campaigns that pause, resume, adjust budgets, notify or ask for approval first — never acting on missing data — plus their activity; creating an automation costs ${pricing.FEATURE_COSTS.automation} credits once, checks and actions are free). There is no separate Home or Business page; both live in Control Center. You help the user across all of them with their Google, Meta, TikTok, Pinterest and Snapchat ad campaigns. CAMO does not publish campaigns on a schedule: a planned start date is the user's plan, and launching is a manual step in Launch.${supportSection}${hasBrand ? `\n\nBRAND CONTEXT (draw on this when relevant):\n${brandSection}` : ''}${businessSection}${accountsSection}${pageSection}${campaignSection}${researchSection}${reviewSection}${launchSection}${autopilotSection}${businessSignalsSection}${workspaceSection}${opsSection}${researchFollowup ? '' : toolsSection}
+  const systemPrompt = `${agentDef ? `You are CAMO, the user's AI assistant inside CAMO.` : "You are CAMO, CAMO's AI marketing co-pilot."} CAMO is organized as six steps — 01 Control Center (the start page: the user's business context — business, brand, audiences, competitors, connected accounts and knowledge — plus an overview of their advertising, what needs attention, and Planning: dated advertising plans, a monthly budget plan, briefs and naming/UTM templates), 02 Research (investigate a market, competitors, audiences and opportunities; results become a Market Map with sources, and chosen findings can go into Create), 03 Create (turn a brief into platform-ready ad creative and campaign structure; drafts go to Launch), 04 Launch (review drafts by platform with their readiness — ready, ready with warnings or blocked — and publish when the user chooses), 05 Campaigns (follow live campaign performance by platform, campaign and date range: spend, delivery, traffic and conversion metrics, with spend over time where the platform provides it), and 06 Automations (rules and schedules on Google, Meta, TikTok, Pinterest and Snapchat campaigns that pause, resume, adjust budgets, notify or ask for approval first — never acting on missing data — plus their activity; creating an automation costs ${pricing.FEATURE_COSTS.automation} credits once, checks and actions are free). There is no separate Home or Business page; both live in Control Center. You help the user across all of them with their Google, Meta, TikTok, Pinterest and Snapchat ad campaigns. CAMO does not publish campaigns on a schedule: a planned start date is the user's plan, and launching is a manual step in Launch.${supportSection}${hasBrand ? `\n\nBRAND CONTEXT (draw on this when relevant):\n${brandSection}` : ''}${businessSection}${accountsSection}${pageSection}${campaignSection}${researchSection}${reviewSection}${launchSection}${autopilotSection}${businessSignalsSection}${workspaceSection}${opsSection}${researchFollowup ? '' : toolsSection}
 
 Be conversational and natural. Match the energy of the message — brief for casual small talk, thorough for strategic or campaign questions. Think like a knowledgeable colleague, not a branded bot. Never start with hollow affirmations like "Great!" or "Absolutely!". Be direct. Never mention that you are powered by any specific AI provider or model — you are simply ${assistantName}.${businessContext ? ' When it is relevant, reference specific business knowledge by name (a real product, audience, or competitor) instead of speaking in generalities — it shows the user you actually remember their business. If competitor information is present, use it only for strategic positioning advice, never to copy or replicate a competitor\'s messaging or content.' : ''}
 
@@ -16104,9 +16100,8 @@ app.put('/api/user/preferences', async (req, res) => {
   }
 });
 
-// ── Personal assistant ── the signed-in user's own assistant (services/agents.js).
-// GET: who it is (resolved on the server; never from the request) plus the six
-// to choose from. assigned:false = the account never chose (default shown).
+// ── The assistant ── CAMO, the same for every account (services/agents.js).
+// GET: who it is. Kept with the same shape for older pages (agents = [CAMO]).
 app.get('/api/agent', async (req, res) => {
   const user = await getUserFromToken(req);
   if (!user) return res.status(401).json({ error: 'Authentication required', code: 'AUTH_REQUIRED' });
@@ -16121,31 +16116,15 @@ app.get('/api/agent', async (req, res) => {
     res.status(503).json({ error: 'Could not load your assistant right now. Please try again.', code: 'AGENT_LOOKUP_FAILED' });
   }
 });
-// PUT { agentId }: the user picks (or changes) their own assistant. Only the
-// signed-in account is ever written; the id must be one of the six.
+// PUT { agentId }: from an older page that still offers a choice. Any known id
+// (CAMO or one of the six of before) answers CAMO; nothing is stored.
 app.put('/api/agent', async (req, res) => {
   const user = await getUserFromToken(req);
   if (!user) return res.status(401).json({ error: 'Authentication required', code: 'AUTH_REQUIRED' });
   if (!analytics.allow('agent:' + user.id, 20, 60e3)) return res.status(429).json({ error: 'Too many requests' });
   const id = req.body && req.body.agentId;
-  if (!agents.isAgentId(id)) return res.status(400).json({ error: 'Choose one of the six assistants.', code: 'INVALID_AGENT' });
-  try {
-    // { change: true } (Settings → Your assistant): the signed-in user switches
-    // to another assistant; only their own profile is written. Without it this
-    // is the first choice (onboarding / widget picker): a different assistant
-    // than the saved one is refused, so a stale screen can't replace it.
-    const change = !!(req.body && req.body.change === true);
-    const before = await agents.resolveAgent(supabaseAdmin, user.id);
-    if (change) await agents.assignAgent(supabaseAdmin, user.id, id);
-    else await agents.chooseAgent(supabaseAdmin, user.id, id);
-    if (before.id !== id || !before.assigned) onboarding.recordEvent({ name: 'agent_selection_completed', userId: user.id, props: { source: change ? 'settings' : 'picker' } });
-    res.json({ agent: agents.publicAgent(id), assigned: true });
-  } catch (err) {
-    if (err.code === 'ASSISTANT_ALREADY_CHOSEN') return res.status(409).json({ error: err.message, code: err.code, agent: agents.publicAgent(err.current), assigned: true });
-    if (err.code === 'AGENT_LOOKUP_FAILED') return res.status(503).json({ error: err.message, code: err.code });
-    console.error('[agent PUT]', err.code || err.message);
-    res.status(500).json({ error: 'Could not save your assistant.' });
-  }
+  if (!agents.isAgentId(id)) return res.status(400).json({ error: 'Unknown assistant.', code: 'INVALID_AGENT' });
+  res.json({ agent: agents.publicAgent(id), assigned: true });
 });
 
 // ── Onboarding ── welcome eligibility, completion, activation events ──

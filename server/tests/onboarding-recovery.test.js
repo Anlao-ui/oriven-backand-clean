@@ -110,27 +110,25 @@ const BIZ_ANSWERS = { name: 'Bloom & Wick', industry: 'Retail & e-commerce', off
   check('2.1 Marketing Plan offers to complete the answers (paid, nothing started, answers missing)', r.body.locked === false && r.body.recovery === true && r.body.status === 'none' && AI.calls === 1, r.body);
   r = await call('GET', '/api/onboarding/recovery', L2);
   const kn2 = Object.fromEntries((r.body.known || []).map((k) => [k.path, k]));
-  check('2.2 saved onboarding answers are reused (16 known, source "onboarding"); only the 3 budget questions are asked; the chosen assistant (Metric) is reused', r.body.known.length === 16 && kn2['offer.main'].source === 'onboarding' && JSON.stringify(r.body.missing.map((f) => f.path)) === '["budget.budget","budget.time","budget.team"]' && r.body.assistant === 'metric' && r.body.period === 'quarterly', { missing: r.body.missing.map((f) => f.path), a: r.body.assistant });
+  check('2.2 saved onboarding answers are reused (16 known, source "onboarding"); only the 3 budget questions are asked; the assistant is CAMO', r.body.known.length === 16 && kn2['offer.main'].source === 'onboarding' && JSON.stringify(r.body.missing.map((f) => f.path)) === '["budget.budget","budget.time","budget.team"]' && r.body.assistant === 'camo' && r.body.period === 'quarterly', { missing: r.body.missing.map((f) => f.path), a: r.body.assistant });
   r = await call('POST', '/api/onboarding/recovery', L2, { answers: { budget: REST.budget } });
   await waitPlan('rcL2');
-  check('2.3 the plan is written for the purchased Quarterly period (6 phases) with the saved assistant', r.status === 202 && sess('rcL2').plan_status === 'ready' && sess('rcL2').plan.roadmap.length === 6 && sess('rcL2').assistant === 'metric' && /You are Metric/.test(AI.lastSystem));
+  check('2.3 the plan is written for the purchased Quarterly period (6 phases), spoken as CAMO', r.status === 202 && sess('rcL2').plan_status === 'ready' && sess('rcL2').plan.roadmap.length === 6 && sess('rcL2').assistant === 'camo' && /You are CAMO/.test(AI.lastSystem));
   check('2.4 the original unlock time is kept, nothing bought or granted', sess('rcL2').unlocked_at === '2026-10-20T10:00:00Z' && untouched('rcL2', before2) && purchases() === pur0);
 
   // ── 3. Incomplete business information ────────────────────────
   log('\n3. Paid account with no business information');
   const L3 = user('rcL3', { subscription_status: 'paid', access_expires_at: FUTURE, access_plan: 'flex' });
   r = await call('GET', '/api/onboarding/recovery', L3);
-  check('3.1 nothing known: all 19 essentials are asked, plus the assistant (none chosen)', r.body.available === true && r.body.missing.length === 19 && r.body.known.length === 0 && r.body.assistant === null && r.body.assistants.length === 6 && r.body.period === 'flex');
+  check('3.1 nothing known: all 19 essentials are asked; the assistant is CAMO (nothing to choose)', r.body.available === true && r.body.missing.length === 19 && r.body.known.length === 0 && r.body.assistant === 'camo' && r.body.assistants.length === 1 && r.body.period === 'flex');
   const ai3 = AI.calls;
   r = await call('POST', '/api/onboarding/recovery', L3, { answers: { business: BIZ_ANSWERS }, assistant: 'vector' });
   check('3.2 sending only part of it → 400 with the missing fields; no session, no AI call', r.status === 400 && r.body.code === 'ANSWERS_INCOMPLETE' && r.body.missing.includes('budget.team') && !sess('rcL3') && AI.calls === ai3, r.body);
-  r = await call('POST', '/api/onboarding/recovery', L3, { answers: Object.assign({ business: BIZ_ANSWERS }, REST) });
-  check('3.3 no assistant chosen → 400 ASSISTANT_REQUIRED, nothing started', r.status === 400 && r.body.code === 'ASSISTANT_REQUIRED' && !sess('rcL3') && AI.calls === ai3);
   r = await call('POST', '/api/onboarding/recovery', L3, { answers: Object.assign({ business: BIZ_ANSWERS }, REST, { offer: { main: 'Soy candles', different: 'Poured by hand', price: 'luxury!!' } }), assistant: 'vector' });
-  check('3.4 an invalid choice is cleaned like in the onboarding (price "luxury!!" → missing)', r.status === 400 && r.body.missing.includes('offer.price') && AI.calls === ai3);
+  check('3.3 an invalid choice is cleaned like in the onboarding (price "luxury!!" → missing)', r.status === 400 && r.body.missing.includes('offer.price') && AI.calls === ai3);
   r = await call('POST', '/api/onboarding/recovery', L3, { answers: Object.assign({ business: BIZ_ANSWERS }, REST), assistant: 'vector' });
   await waitPlan('rcL3');
-  check('3.5 complete answers → a Flex plan (2 phases)', r.status === 202 && sess('rcL3').plan.roadmap.length === 2 && sess('rcL3').plan.horizon.period === 'flex');
+  check('3.4 complete answers (no assistant sent) → a Flex plan (2 phases) as CAMO', r.status === 202 && sess('rcL3').plan.roadmap.length === 2 && sess('rcL3').plan.horizon.period === 'flex');
 
   // ── 4. Not paid ────────────────────────────────────────────────
   log('\n4. Accounts without paid access');

@@ -120,28 +120,20 @@ H.net.handler = async (u, opts) => {
   check('B16 once the full plan exists or is being written → 409 PLAN_EXISTS, no AI call', r.status === 409 && r.body.code === 'PLAN_EXISTS' && AI.calls.length === 3);
 
   // ── C. Recommendation ────────────────────────────────────────────
-  log('\nC. Agent recommendation');
-  check('C1 challenge "advertising costs too much" → Metric, with the answer that decided it', JSON.stringify(flow.recommendAgent(ANSWERS)) === JSON.stringify({ id: 'metric', basis: 'challenge', answer: 'Advertising costs too much' }));
-  check('C2 no challenge rule → the primary goal decides (launch → Scout)', flow.recommendAgent({ goals: { primary: 'launch' } }).id === 'scout');
-  check('C3 nothing to go on → Vector, basis default', flow.recommendAgent({}).id === 'vector' && flow.recommendAgent({}).basis === 'default');
-  check('C4 every recommendation is one of the six assistants', ['ad_costs', 'time', 'what_to_post', 'inconsistent', 'visibility', 'no_strategy', 'leads', 'sales'].every((c) => agents.isAgentId(flow.recommendAgent({ marketing: { challenge: c } }).id)));
+  log('\nC. The assistant: CAMO for every answer');
+  check('C1 whatever the answers, the recommendation is CAMO', [ANSWERS, { goals: { primary: 'launch' } }, {}, { marketing: { challenge: 'leads' } }].every((x) => flow.recommendAgent(x).id === 'camo'));
 
-  // ── D. Changing the assistant ────────────────────────────────────
-  log('\nD. Changing the assistant later');
+  // ── D. No choice to change ───────────────────────────────────────
+  log('\nD. No assistant to switch');
   const D1 = user('ag1', { preferences: { assistant: 'momentum', theme: 'dark' } });
-  user('ag2', { preferences: { assistant: 'scout' } });
-  r = await call('PUT', '/api/agent', D1, { agentId: 'nova' });
-  check('D1 the first-choice path still refuses a different assistant (409)', r.status === 409 && prof('ag1').preferences.assistant === 'momentum');
   r = await call('PUT', '/api/agent', D1, { agentId: 'nova', change: true });
-  check('D2 change: true switches to Nova; other preferences kept', r.status === 200 && r.body.agent.id === 'nova' && prof('ag1').preferences.assistant === 'nova' && prof('ag1').preferences.theme === 'dark', r.body);
+  check('D1 an older settings page that still switches → 200 CAMO, the account is left as it was', r.status === 200 && r.body.agent.id === 'camo' && prof('ag1').preferences.assistant === 'momentum' && prof('ag1').preferences.theme === 'dark', r.body);
   r = await call('GET', '/api/agent', D1);
-  check('D3 the next sign-in reads Nova from the account', r.status === 200 && r.body.agent.id === 'nova' && r.body.assigned === true);
-  check('D4 the other account keeps its own assistant (Scout)', prof('ag2').preferences.assistant === 'scout');
+  check('D2 the next sign-in reads CAMO', r.status === 200 && r.body.agent.id === 'camo' && r.body.assigned === true);
   r = await call('PUT', '/api/agent', D1, { agentId: 'internal-bot', change: true });
-  check('D5 only the six customer assistants can be chosen (400)', r.status === 400 && prof('ag1').preferences.assistant === 'nova');
-  r = await call('PUT', '/api/agent', null, { agentId: 'nova', change: true });
-  check('D6 without a token → 401', r.status === 401);
-  check('D7 funnel: agent_selection_completed recorded for the change (source settings)', events('agent_selection_completed', 'ag1').some((e) => e.props && e.props.source === 'settings'));
+  check('D3 an unknown id → 400', r.status === 400);
+  r = await call('PUT', '/api/agent', null, { agentId: 'camo' });
+  check('D4 without a token → 401', r.status === 401);
 
   // ── E. Events ────────────────────────────────────────────────────
   log('\nE. Funnel events');
