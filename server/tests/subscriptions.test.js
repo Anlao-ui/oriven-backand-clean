@@ -126,6 +126,11 @@ const paidRows = (uid) => H.rows('purchases').filter((p) => p.user_id === uid &&
   // ── B. Fulfilment ───────────────────────────────────────────
   log('\nB. Paid invoices → access and credits, exactly once');
   const aC = completeCheckout(CREATED.find((x) => x.params.client_reference_id === A.id));
+  // Back in CAMO before Stripe's webhook arrives: reading the plan asks Stripe itself.
+  H.STRIPE['checkout.sessions.retrieve'] = async () => aC.session;
+  const early = await call('GET', '/api/onboarding/plan', A.tok);
+  H.STRIPE['checkout.sessions.retrieve'] = async (id) => ({ id, status: 'open' });
+  check('B0. paid, back before the webhook → CAMO asks Stripe on the next read: access and the trial credits at once', early.status === 200 && early.body.locked === false && A.prof().subscription_status === 'paid' && A.prof().credits_balance === 1050, { status: early.status, locked: early.body.locked, prof: A.prof() });
   r = await hook('checkout.session.completed', aC.session);
   let pa = A.prof();
   const trialEnd = aC.sub.trial_end * 1000;
